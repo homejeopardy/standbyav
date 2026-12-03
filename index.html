@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Prompt Corner, the school theatre's show-control app: sound, projection and cue lights from one cue list.">
+<title>Standby AV</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE occasion-leaning product site for a school crew, calm and practical
+   IDEA the booth: the page is laid out like the app's own operator screen, gel colours as section keys
+   PICTURE a working cue list with the amber GO button (click GO and it advances); then a corner-pin drawing and crew phones
+   COLOUR charcoal booth #1C1D20, amber GO #FFB020, gel magenta #C2569C for projection, moss #7FA889 for cue lights, steel #6F9BC4 for sound
+   TYPE Archivo 800 display + Inter text
+   LAYOUT laptop: title band over the full-width app window; phone: title, window (list above GO), sections stacked */
+:root{color-scheme:light dark;--bg:light-dark(#F6F5F2,#141518);--ink:light-dark(#1C1D20,#ECEBE6);--dim:light-dark(#5E5D58,#A3A29C);--line:light-dark(#DDDBD4,#2C2E33);--panel:light-dark(#FFFFFF,#1C1D20);--booth:#1C1D20;--boothp:#232428;--boothr:#2C2E33;--go:#FFB020;--mag:#C2569C;--moss:#7FA889;--steel:#6F9BC4;--rose:#D9827A;--cyan:#5BB0B5}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip;margin:0}
+h1,h2,h3{font-family:Archivo,system-ui,sans-serif;letter-spacing:-.02em;line-height:1.05;margin:0}
+h2{font-size:clamp(28px,4vw,40px);font-weight:800}
+h3{font-size:19px;font-weight:700;margin-bottom:6px}
+p{margin:0 0 12px;max-width:68ch}
+a{color:inherit}
+.band{padding-block:clamp(36px,5vw,72px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+nav{display:flex;gap:6px 20px;flex-wrap:wrap;align-items:center;font-size:14px;color:#BDBCB6}
+nav a{text-decoration:none}nav a:hover{color:#fff}
+nav b{font-family:Archivo;font-size:17px;color:#fff;margin-right:auto;display:flex;align-items:center;gap:8px}
+.logo{width:22px;height:22px;border-radius:6px;background:#2C2E33;position:relative}
+.logo::before{content:"";position:absolute;left:5px;top:5px;width:9px;height:9px;border-left:3px solid var(--go);border-top:3px solid var(--go)}
+.logo::after{content:"";position:absolute;right:4px;bottom:4px;width:6px;height:6px;border-radius:50%;background:#2FB86B}
+.hero{background:var(--booth);color:#ECEBE6;margin-top:calc(-1*env(safe-area-inset-top,0px));padding-top:calc(env(safe-area-inset-top,0px) + 22px)}
+.lead{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:16px 48px;align-items:end;margin:44px 0 32px}
+.lead h1{font-size:clamp(40px,6vw,64px);font-weight:800}
+.lead p{color:#BDBCB6;font-size:17px;margin:0}
+.ver{display:inline-block;margin-top:14px;font-size:13px;color:#BDBCB6;border:1px solid #3A3C42;border-radius:99px;padding:3px 12px}
+.app{background:var(--boothp);border:1px solid #34363C;border-radius:12px;overflow:hidden;box-shadow:0 30px 60px -30px #000}
+.bar{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid #2F3136;font-size:13px;color:#8E8C86}
+.bar i{width:11px;height:11px;border-radius:50%;background:#3A3C42}
+.bar span{margin-left:10px}
+.body{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr)}
+.list{padding:6px 0;border-right:1px solid #2F3136}
+.row{display:grid;grid-template-columns:22px 4px 34px 22px minmax(0,1fr) auto;align-items:center;gap:8px;padding:9px 14px;font-size:14px;color:#D6D5CF;cursor:pointer}
+.row:hover{background:#2A2B30}
+.row .k{height:20px;border-radius:2px}
+.row .n{font-weight:600;color:#fff}
+.row .ic{font-size:12px;opacity:.85}
+.row .t{color:#8E8C86;font-size:13px;white-space:nowrap}
+.row .s{color:var(--go);font-size:12px}
+.row.sb{background:#3A3220}
+.row.run .t{color:#2FB86B}
+.side{padding:16px;display:flex;flex-direction:column;gap:12px}
+.lab{font-size:12px;font-weight:700;color:var(--go);letter-spacing:.02em}
+.nm{font:700 22px/1.15 Archivo,sans-serif;color:#fff}
+.nm small{font-size:15px;color:#8E8C86;font-weight:500;display:block;margin-top:3px}
+.gobtn{border:0;border-radius:10px;background:var(--go);color:#1C1D20;font:800 46px/1 Archivo,sans-serif;padding:22px 0 14px;cursor:pointer;width:100%}
+.gobtn small{display:block;font:500 12px Inter,system-ui,sans-serif;margin-top:6px}
+.gobtn:hover{filter:brightness(1.07)}.gobtn:active{transform:translateY(1px)}
+.gobtn:focus-visible{outline:3px solid #fff;outline-offset:3px}
+.note{background:#2C2A22;border-left:3px solid #FFDB80;padding:8px 10px;font-size:13px;color:#F3E6C0;border-radius:4px}
+.playing{font-size:13px;color:#8E8C86}
+.playing div{display:flex;justify-content:space-between;color:#D6D5CF;padding:4px 0;border-top:1px solid #2F3136}
+.btm{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:auto}
+.btm div{border-radius:8px;padding:10px;text-align:center;font:700 14px Archivo;background:var(--boothr)}
+.btm div+div{background:#C93434;color:#fff}
+.hint{font-size:13px;color:#8E8C86;margin-top:10px}
+.feat{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:28px;margin-top:28px}
+.feat div{border-top:4px solid var(--c);padding-top:14px}
+.feat p{color:var(--dim);font-size:15px}
+.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:40px;align-items:start;margin-top:28px}
+.fig{position:relative;background:var(--booth);border-radius:12px;overflow:hidden;aspect-ratio:16/11}
+.fig svg{position:absolute;inset:0;width:100%;height:100%}
+.cap{font-size:14px;color:var(--dim);margin-top:10px}
+ul.plain{padding-left:18px;margin:0 0 14px}ul.plain li{margin-bottom:6px}
+.key{border-left:4px solid var(--c);padding-left:16px}
+.phones{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-top:28px}
+.ph{background:#111214;border-radius:26px;padding:10px;border:1px solid #2F3136}
+.scr{border-radius:18px;aspect-ratio:9/14;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:12px;color:#1C1D20;background:var(--c)}
+.scr b{font:800 clamp(22px,3vw,34px)/1 Archivo,sans-serif}
+.scr span{font-size:13px;margin-top:8px}
+.scr em{font-style:normal;font-size:12px;margin-top:auto;opacity:.75}
+.ph p{color:#A3A29C;font-size:13px;text-align:center;margin:8px 0 2px}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:40px;margin-top:28px}
+ol.steps{padding:0;margin:0;list-style:none;counter-reset:s}
+ol.steps li{counter-increment:s;display:grid;grid-template-columns:34px minmax(0,1fr);gap:10px;padding:10px 0;border-top:1px solid var(--line)}
+ol.steps li::before{content:counter(s);font:800 18px Archivo;color:var(--c)}
+code{font:14px ui-monospace,Monaco,monospace;background:color-mix(in srgb,var(--ink) 8%,transparent);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+td{padding:9px 10px;border-top:1px solid var(--line);vertical-align:top}
+td:first-child{white-space:nowrap;font-weight:600;width:1%}
+.kbd{display:inline-block;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:0 6px;background:var(--panel);font-size:14px}
+.road{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin-top:28px}
+.road div{border-radius:8px;padding:12px;background:var(--panel);border:1px solid var(--line);font-size:14px}
+.road div.done{border-top:4px solid #2FB86B}
+.road div.next{border-top:4px solid var(--line)}
+.road b{display:block;font:700 15px Archivo;margin-bottom:4px}
+.road span{color:var(--dim)}
+.warn{border:1px solid var(--line);border-left:4px solid var(--go);background:var(--panel);border-radius:6px;padding:12px 16px;margin-top:20px;font-size:15px}
+footer{background:var(--booth);color:#A3A29C;font-size:14px}
+footer .wrap{display:flex;flex-wrap:wrap;gap:8px 32px;justify-content:space-between}
+@media(max-width:900px){.feat{grid-template-columns:repeat(2,minmax(0,1fr))}.road{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:760px){.lead,.split,.cols{grid-template-columns:minmax(0,1fr)}.body{grid-template-columns:minmax(0,1fr)}.list{border-right:0;border-bottom:1px solid #2F3136}.phones{grid-template-columns:repeat(2,minmax(0,1fr))}nav a.o{display:none}}
+@media(max-width:480px){.feat{grid-template-columns:minmax(0,1fr)}.road{grid-template-columns:repeat(2,minmax(0,1fr))}.row{grid-template-columns:18px 4px 28px 18px minmax(0,1fr) auto;gap:6px;padding:9px 10px}}
+</style>
+</head>
+<body>
+
+<header class="band hero">
+  <div class="wrap">
+    <nav><b><span class="logo"></span>Standby AV</b><a href="#sound" class="o">Sound</a><a href="#projection">Projection</a><a href="#cuelights">Cue lights</a><a href="#keys" class="o">Keys</a><a href="#test">Test it</a></nav>
+    <div class="lead">
+      <div><h1>One cue list. One GO.</h1><span class="ver">Version 0.3.1 · macOS 14+ on Apple Silicon · free, MIT</span></div>
+      <p><b style="color:#fff">Prompt Corner</b> is the show-control app for our school theatre. Sound, projection and backstage cue lights run from the booth Mac, with lighting and the SQ5+ to follow. Named after the desk in the wings where the stage manager calls the show.</p>
+    </div>
+    <div class="app" role="group" aria-label="The operator screen">
+      <div class="bar"><i></i><i></i><i></i><span>Sample Show · Running</span></div>
+      <div class="body">
+        <div class="list" id="list"></div>
+        <div class="side">
+          <div><div class="lab">STANDING BY</div><div class="nm" id="sbn"></div></div>
+          <button class="gobtn" id="go">GO<small>space bar</small></button>
+          <div class="note" id="sbnote"></div>
+          <div class="playing" id="playing"></div>
+          <div class="btm"><div>Fade Out All</div><div>PANIC</div></div>
+        </div>
+      </div>
+    </div>
+    <p class="hint">Try it: press GO, or click a cue to stand it by. A sample show.</p>
+  </div>
+</header>
+
+<section class="band" id="sound">
+  <div class="wrap">
+    <h2>Everything the booth does, from one list</h2>
+    <div class="feat">
+      <div style="--c:var(--steel)"><h3>Sound</h3><p>Fades, loops, start and end points. Each cue goes to the mains, the monitors or both, through the SQ5+ over USB. Ducking, pan moves, monitor mixes, pre-show and interval music.</p></div>
+      <div style="--c:var(--mag)"><h3>Projection</h3><p>Movies, pictures, titles, colour and a moving spotlight on up to three projectors, pinned to the set by dragging four corners.</p></div>
+      <div style="--c:var(--moss)"><h3>Cue lights</h3><p>Standby and go on each crew member's phone, called by hand from the stage manager's iPad. Hold, notes and a help button.</p></div>
+      <div style="--c:var(--rose)"><h3>In the booth</h3><p>Sound pad, talkback on the Mac's mic, speaker test, rehearsal mode, the script beside the cues, QLab import and a phone remote.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="projection" style="background:color-mix(in srgb,var(--mag) 7%,var(--bg))">
+  <div class="wrap">
+    <h2>Pin the picture to the set</h2>
+    <div class="split">
+      <div>
+        <div class="fig" id="pin"></div>
+        <p class="cap">Drag corners 1 to 4 until the test grid sits on the flats. Masks (red) black out anything the light shouldn't hit.</p>
+      </div>
+      <div class="key" style="--c:var(--mag)">
+        <p><b>Surfaces.</b> A surface is one projected area, usually one projector. Open Projection Mapping (<span class="kbd">⇧⌘M</span>), add a surface for each Epson and pick it from the list. Projectors are remembered by name, so they come back to the right surface after a restart. "Test window" shows a surface in an ordinary window for building a show at home.</p>
+        <p><b>Video cues</b> can show:</p>
+        <ul class="plain">
+          <li>a movie or still picture (.mov, .mp4, .m4v, images), fit, fill or stretch, once, several times or looping. A movie's sound plays through the mixer like any sound cue.</li>
+          <li>text, for titles and captions</li>
+          <li>black or a solid colour</li>
+          <li>a soft spotlight that can move and resize over a set time</li>
+        </ul>
+        <p>Every one has an opacity, a fade in, a fade out and "clear by itself after". Fade cues can fade pictures too.</p>
+        <p><b>Blackout</b> (<span class="kbd">B</span>) sends every projector to black, with a red banner on the operator's screen. <b>Stage View</b> (<span class="kbd">⇧⌘I</span>) shows every surface, unwarped.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="cuelights" style="background:color-mix(in srgb,var(--moss) 9%,var(--bg))">
+  <div class="wrap">
+    <h2>Cue lights on the crew's own phones</h2>
+    <div class="phones">
+      <div class="ph"><div class="scr" style="--c:#FFC83F"><b>STANDBY</b><span>Fly rail<br>Cue 14: drop the moon</span><em>tap when ready</em></div><p>SM calls standby</p></div>
+      <div class="ph"><div class="scr" style="--c:#FFE29A"><b>READY</b><span>Fly rail</span><em>waiting for go</em></div><p>Crew taps ready</p></div>
+      <div class="ph"><div class="scr" style="--c:#2FB86B"><b>GO</b><span>Scene change<br>0:12</span><em>tap when done</em></div><p>Go (scene change)</p></div>
+      <div class="ph"><div class="scr" style="--c:#E25555;color:#fff"><b>HOLD</b><span>Hold all</span><em>hold here for help</em></div><p>Hold all</p></div>
+    </div>
+    <div class="cols">
+      <div class="key" style="--c:var(--moss)">
+        <p>While a show is open, the Mac serves two pages on port 8200. They have nothing to do with the main cue list: GO never fires a cue light.</p>
+        <ul class="plain">
+          <li><code>/sm</code> is the stage manager page, for a landscape iPad or laptop. It needs the 4-digit PIN shown in Cue Lights.</li>
+          <li><code>/crew?station=…</code> is one page per crew position, up to 10. No PIN, and the phone remembers its station.</li>
+        </ul>
+        <p>The Mac holds all the state, so a phone that drops out comes back exactly as it was.</p>
+      </div>
+      <div>
+        <p><b>Calling it.</b> Idle, standby, ready, go. A plain go clears itself after 5 seconds; a scene-change go waits for the crew to tap done, with a timer on both screens.</p>
+        <p><b>Hold all</b> puts every phone on HOLD and blocks Go until it's cleared, then puts every station back where it was. The SM can send a short note to one station or everyone and see who has read it. A crew member holds the bottom of their screen for a second to ask for help; the SM's tile flashes until they tap <b>Got it</b>.</p>
+        <p><b>Setup</b> on the SM page: stations, saved groups, QR codes and a printable QR sheet. The phones stay awake by looping a tiny silent video, but crew should still set Auto-Lock to Never.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="keys">
+  <div class="wrap">
+    <h2>Keys for the operator</h2>
+    <div class="cols">
+      <div class="scroll"><table id="k1"></table></div>
+      <div class="scroll"><table id="k2"></table></div>
+    </div>
+    <p class="cap">Single-letter keys do nothing while you're typing in a text field. A held space bar fires only one cue.</p>
+  </div>
+</section>
+
+<section class="band" id="test" style="background:var(--panel)">
+  <div class="wrap">
+    <h2>Test it on the school Mac</h2>
+    <p style="color:var(--dim);margin-top:10px">Copy <code>PromptCorner-0.3.1.zip</code> across, unzip it, and right-click → Open the first time.</p>
+    <div class="cols">
+      <div><h3>Projection</h3><ol class="steps" style="--c:var(--mag)" id="tp"></ol></div>
+      <div><h3>Cue lights</h3><ol class="steps" style="--c:var(--moss)" id="tc"></ol></div>
+    </div>
+    <div class="warn"><b>Not yet tried:</b> real projectors (the Epsons), two or three surfaces at once, long or 4K movies on the school Mac, unplugging a projector mid-show, and cue lights with ten phones at once. For the Dec 15 show, keep QLab ready as the fallback.</div>
+  </div>
+</section>
+
+<section class="band" id="road">
+  <div class="wrap">
+    <h2>Where it's up to</h2>
+    <div class="road" id="roadmap"></div>
+  </div>
+</section>
+
+<footer class="band">
+  <div class="wrap"><span>Standby AV: Prompt Corner, built for a school theatre with a two-person crew. Free, MIT licence, no accounts and no third-party code.</span><span>Questions go to the tech crew in the booth.</span></div>
+</footer>
+
+<script>
+{
+const cues=[
+  {n:"1",k:"var(--steel)",i:"♪",t:"Pre-show music",d:"loop",note:"House open. Start at 6:30."},
+  {n:"2",k:"var(--mag)",i:"▶",t:"Title: Act One",d:"stays up",note:"After the welcome speech."},
+  {n:"3",k:"var(--steel)",i:"♪",t:"Thunder",d:"0:06",note:"On the Witch's entrance."},
+  {n:"4",k:"var(--mag)",i:"▶",t:"Storm clouds on cyc",d:"loop",note:"Goes with 3, check the cyc is clear."},
+  {n:"5",k:"var(--mag)",i:"◐",t:"Moon spotlight",d:"stays up",note:"Moves over 8 s."},
+  {n:"6",k:"var(--cyan)",i:"↘",t:"Fade storm out",d:"4s",note:"When the Baker says 'quiet'."},
+  {n:"7",k:"var(--rose)",i:"◉",t:"Monitors: song mix",d:"2s",note:"Before 'Giants in the Sky'."}];
+let sb=2;const run=new Set([0,1]);
+const L=document.getElementById('list');
+const draw=()=>{
+  L.innerHTML=cues.map((c,j)=>`<div class="row${j===sb?' sb':''}${run.has(j)?' run':''}" data-j="${j}"><span class="s">${j===sb?'▶':''}</span><span class="k" style="background:${c.k}"></span><span class="n">${c.n}</span><span class="ic">${c.i}</span><span>${c.t}</span><span class="t">${run.has(j)?'playing':c.d}</span></div>`).join('');
+  const c=cues[sb];
+  document.getElementById('sbn').innerHTML=c?`${c.n}&nbsp; ${c.t}`:'End of the show<small>Nothing standing by</small>';
+  document.getElementById('sbnote').textContent=c?c.note:'Press GO to start again.';
+  document.getElementById('playing').innerHTML='Playing'+([...run].map(j=>`<div><span>${cues[j].n}&nbsp; ${cues[j].t}</span><span>${cues[j].d}</span></div>`).join('')||'<div><span>Nothing playing</span></div>');
+};
+document.getElementById('go').onclick=()=>{
+  if(sb>=cues.length){sb=0;run.clear();draw();return}
+  if(cues[sb].t.startsWith('Fade storm')){run.delete(2);run.delete(3)}
+  else run.add(sb);
+  if(run.size>3)run.delete([...run][0]);
+  sb++;draw();
+};
+L.onclick=e=>{const r=e.target.closest('.row');if(r){sb=+r.dataset.j;draw()}};
+draw();
+
+const P=document.getElementById('pin');
+const pin=()=>{
+  const W=P.clientWidth,H=P.clientHeight;
+  const q=[[.17*W,.2*H],[.86*W,.13*H],[.8*W,.8*H],[.21*W,.86*H]];
+  const lerp=(a,b,t)=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t];
+  const pt=(u,v)=>lerp(lerp(q[0],q[1],u),lerp(q[3],q[2],u),v);
+  let g='';
+  for(let i=0;i<=8;i++){const a=pt(i/8,0),b=pt(i/8,1);g+=`<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}"/>`}
+  for(let i=0;i<=6;i++){const a=pt(0,i/6),b=pt(1,i/6);g+=`<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}"/>`}
+  const m=[pt(.62,.55),pt(.86,.55),pt(.86,1),pt(.62,1)];
+  const c1=pt(.5,.5);
+  P.innerHTML=`<svg viewBox="0 0 ${W} ${H}">
+  <rect x="${.08*W}" y="${.06*H}" width="${.84*W}" height="${.88*H}" fill="#2A2B30" rx="4"/>
+  <rect x="${.08*W}" y="${.88*H}" width="${.84*W}" height="${.06*H}" fill="#34363C"/>
+  <polygon points="${q.map(p=>p.join(',')).join(' ')}" fill="#C2569C" fill-opacity=".22" stroke="#C2569C" stroke-width="2"/>
+  <g stroke="#ECEBE6" stroke-opacity=".35" stroke-width="1">${g}</g>
+  <circle cx="${c1[0]}" cy="${c1[1]}" r="${Math.min(W,H)*.09}" fill="none" stroke="#ECEBE6" stroke-opacity=".6"/>
+  <polygon points="${m.map(p=>p.join(',')).join(' ')}" fill="#111214" stroke="#E25555" stroke-width="2" stroke-dasharray="5 4"/>
+  ${m.map(p=>`<circle cx="${p[0]}" cy="${p[1]}" r="5" fill="#E25555"/>`).join('')}
+  ${q.map((p,i)=>`<circle cx="${p[0]}" cy="${p[1]}" r="13" fill="#FFB020"/><text x="${p[0]}" y="${p[1]+5}" text-anchor="middle" font-family="Archivo,sans-serif" font-weight="800" font-size="14" fill="#1C1D20">${i+1}</text>`).join('')}
+  <text x="${m[0][0]-8}" y="${m[3][1]-10}" text-anchor="end" fill="#E8A0A0" font-size="13" font-family="Inter,sans-serif">mask: doorway</text>
+  </svg>`;
+};
+const ro=new ResizeObserver(pin);ro.observe(P);
+
+const keys=[["Space","GO"],["Esc","Panic: stop everything"],["F","Fade out all sound (3 s unless changed)"],["B","Blackout on or off, all projectors"],["T","Talkback on or off"],["R","Rehearsal: no automatic follows"],["1–9","Sound pad"],["⌘↩","Play the selected cue only"],["⌘E","Run or Edit mode"],["⌘L","Lock the cue list"],["⌘1–⌘5","Add sound, group, fade, wait, memo"],["⌘6","Add a monitor mix change"],["⌘7–⌘0","Add video, text, colour, spotlight"],["⌘G / ⇧⌘G","Group / ungroup"],["⌘J","Cue list or script"],["⇧⌘P / ⇧⌘K","Sound Pad / Sound Check"],["⇧⌘M / ⇧⌘I","Projection Mapping / Stage View"],["⌘Z / ⇧⌘Z","Undo / redo"]];
+const row=([a,b])=>`<tr><td><span class="kbd">${a}</span></td><td>${b}</td></tr>`;
+document.getElementById('k1').innerHTML=keys.slice(0,9).map(row).join('');
+document.getElementById('k2').innerHTML=keys.slice(9).map(row).join('');
+
+const tp=["Plug the Epsons in by HDMI. In System Settings → Displays, set each one to extend the screen (not mirror), with the Mac's own screen as main.","Open the show, press ⇧⌘M and click + to add a surface. Pick the Epson; the status line should say it's found.","Turn on Test grid. Drag corners 1–4 onto the edges of the set. Click a corner and use the arrow keys for fine moves (Shift for 10 pixels).","Add Mask, and drag the red points over anything the light shouldn't hit. Turn the grid off.","Drag a .mov or .mp4 onto the cue list and press GO. It should play on the Epson, with its sound in the mains on the SQ5+.","Press ⌘8 for a text cue, type a title and GO it. Press B: black, with the banner. Press B again to bring it back.","Press ⌘0 for a spotlight, set a move-to position and time, and GO it.","With a second Epson, add a second surface and give it its own cue.","Quit and reopen: each Epson should come back on its surface. Unplug one and plug it back in."];
+const tc=["Connect the Mac, the SM's iPad and two phones to the booth router (the school Wi-Fi blocks phone-to-Mac traffic).","Open the show and click Cue Lights in the toolbar. Note the PIN and the address. The first time, click Allow when macOS asks about incoming connections.","On the iPad, open the address ending /sm and type the PIN.","In Setup, add stations (say Fly rail and Stage left) and print the QR sheet.","Scan a station's QR code on each phone. Its tile on the iPad should turn from never-joined to online.","Call standby on Fly rail, tap ready on the phone, then go. It should clear by itself after 5 seconds.","Mark a group as a scene change and go it: the phone shows a timer until the crew taps done.","Try Hold all, then clear it: every station goes back to where it was. Send a note and check the seen count.","On a phone, hold the bottom strip for a second: the iPad tile flashes until you tap Got it. Turn a phone's Wi-Fi off and on: it should come back as it was."];
+const li=a=>a.map(s=>`<li><span>${s}</span></li>`).join('');
+document.getElementById('tp').innerHTML=li(tp);
+document.getElementById('tc').innerHTML=li(tc);
+
+const road=[["1","Cue list, GO, sound, saving",1],["2","Routing, mixes, pads, talkback, script, QLab import, remote",1],["3","Projection, mapping, masks, blackout, spotlight",1],["+","Cue lights for the SM and crew phones",1],["4","DMX lighting (USB adapter, Art-Net)",0],["5","SQ5+ control, then Chromebook pages, webcams, MIDI/OSC, stream deck (6)",0]];
+document.getElementById('roadmap').innerHTML=road.map(([n,t,d])=>`<div class="${d?'done':'next'}"><b>${d?'✓ ':''}${n==='+'?'Added':'Phase '+n}</b><span>${t}</span></div>`).join('');
+}
+</script>
+</body>
+</html>
