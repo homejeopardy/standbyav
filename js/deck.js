@@ -43,7 +43,8 @@ const Deck = (() => {
     try { ws = new WebSocket('ws://127.0.0.1:' + PORT); } catch (e) { ws = null; later(); return; }
     ws.onopen = () => { connected = true; everConnected = true; blocked = false; lastSent = ''; send(); label(); };
     ws.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch (_) { return; } handle(m); };
-    ws.onclose = () => { ws = null; if (connected) { connected = false; label(); } checkBlocked(); later(); };
+    // while Chrome blocks it, stop retrying; allowing it in Chrome reconnects (see checkBlocked)
+    ws.onclose = () => { ws = null; if (connected) { connected = false; label(); } checkBlocked().then(b => { if (!b) later(); }); };
     ws.onerror = () => { };
   }
   function later() { clearTimeout(retry); if (on) retry = setTimeout(connect, everConnected ? 1500 : 4000); }
