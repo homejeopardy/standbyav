@@ -1,0 +1,110 @@
+/* Standby AV: projection, main-page side.
+   Opens one window per surface (on its projector, or as a test window), works out what each
+   surface should show from the running video cues, and sends it to those windows and to the
+   small previews in the page, about 60 times a second. */
+'use strict';
+
+const Projection = (() => {
+  const wins = new Map();        // surface id -> Window
+  const previews = new Map();    // element -> { surfaceId, flat }
+  const grid = new Set();        // surface ids showing the test grid
+  let details = null;            // ScreenDetails (Window Management API)
+  let bo = { on: false, v: 0, from: 0, t0: 0, dur: 1000 };
+  const listeners = new Set();
+  const emit = () => listeners.forEach(f => f());
+
+  const show = () => Engine.show;
+  const surfaces = () => show()?.settings.surfaces || [];
+  const surfaceOf = v => (surfaces().find(s => s.id === v.surface) || surfaces()[0] || null);
+
+  async function loadScreens(ask) {
+    if (!('getScreenDetails' in window)) return null;
+    try {
+      if (!ask) {
+        const p = await navigator.permissions.query({ name: 'window-management' }).catch(() => null);
+        if (!p || p.state !== 'granted') return null;
+      }
+      details = await window.getScreenDetails();
+      details.addEventListener('screenschange', () => emit());
+      emit();
+      return details;
+    } catch (e) { return null; }
+  }
+
+  function screens() { return details ? details.screens : []; }
+  function screenFor(sf) { return sf.screen === 'window' ? null : screens().find(s => s.label === sf.screen) || null; }
+
+  function status(sf) {
+    const open = isOpen(sf.id);
+    if (sf.screen === 'window') return open ? 'Test window open' : 'Test window (closed)';
+    if (!details) return 'Allow screen access to find projectors';
+    const sc = screenFor(sf);
+    if (!sc) return `“${sf.screen}” isn't connected`;
+    return (open ? 'Open on ' : 'Ready: ') + sc.label + ` (${sc.width}×${sc.height})`;
+  }
+
+  /** Must be called from a click (Chrome only lets a click open a window). */
+  function open(sf) {
+    let feat;
+    const sc = screenFor(sf);
+    if (sc) feat = `popup=1,left=${sc.left},top=${sc.top},width=${sc.width},height=${sc.height}`;
+    else feat = `popup=1,left=${screenX + 60},top=${screenY + 80},width=960,height=540`;
+    const w = window.open('projector.html', 'sav-' + sf.id, feat);
+    if (!w) { toast('Chrome blocked the projector window. Allow pop-ups for this site, then try again.', 5000); return; }
+    wins.set(sf.id, w);
+    if (sc) setTimeout(() => { try { w.moveTo(sc.left, sc.top); w.resizeTo(sc.width, sc.height); } catch (e) { } }, 300);
+    emit();
+  }
+  function close(id) { const w = wins.get(id); if (w && !w.closed) w.close(); wins.delete(id); emit(); }
+  function isOpen(id) { const w = wins.get(id); return !!w && !w.closed; }
+  function openAll() { surfaces().forEach(sf => { if (!isOpen(sf.id)) open(sf); }); }
+
+  function setBlackout(on, fade = 1) {
+    if (on === bo.on) return;
+    bo = { on, v: bo.v, from: bo.v, t0: now(), dur: fade * 1000 };
+    emit();
+  }
+
+  function items(sfId) {
+    const out = [];
+    for (const r of Engine.visuals()) {
+      const v = r.cue.visual, sf = surfaceOf(v);
+      if (!sf || sf.id !== sfId) continue;
+      if (v.content === 'media' && !r.vis.url) continue;
+      out.push({ iid: r.iid, content: v.content, url: r.vis.url, isMovie: v.isMovie, pos: r.vis.pos ?? null,
+        playing: v.isMovie && !r.vis.ended, opacity: r.vis.opacity, fit: v.fit, text: v.text, textSize: v.textSize,
+        textColor: v.textColor, align: v.align, bg: v.bg, colour: v.colour, spot: r.vis.spot, soft: v.spot.soft });
+    }
+    return out;
+  }
+
+  function frame() {
+    const k = bo.dur > 0 ? clamp((now() - bo.t0) / bo.dur, 0, 1) : 1;
+    bo.v = bo.from + ((bo.on ? 1 : 0) - bo.from) * k;
+    for (const sf of surfaces()) {
+      const st = { surface: sf, items: items(sf.id), grid: grid.has(sf.id), blackout: bo.v };
+      const w = wins.get(sf.id);
+      if (w && !w.closed) { try { w.PJ?.render(st); } catch (e) { } }
+      for (const [el, p] of previews) {
+        if (p.surfaceId !== sf.id) continue;
+        try { el.contentWindow?.PJ?.render(Object.assign({}, st, { grid: st.grid || p.grid })); } catch (e) { }
+      }
+    }
+    for (const [el] of previews) if (!el.isConnected) previews.delete(el);
+  }
+  (function loop() { frame(); requestAnimationFrame(loop); })();
+  setInterval(() => { if (document.hidden) frame(); }, 40);   // keep fades going if this tab is hidden
+
+  return {
+    loadScreens, screens, status, open, close, isOpen, openAll, setBlackout, surfaceOf,
+    get blackout() { return bo.on; },
+    get hasScreenAccess() { return !!details; },
+    get supported() { return 'getScreenDetails' in window; },
+    gridOn: id => grid.has(id),
+    setGrid(id, on) { if (on) grid.add(id); else grid.delete(id); emit(); },
+    /** A preview <iframe> of a surface. flat = without corner pin and masks. */
+    addPreview(el, surfaceId, opts = {}) { previews.set(el, { surfaceId, flat: !!opts.flat, grid: !!opts.grid }); },
+    outputSize(sf) { const sc = screenFor(sf); return sc ? [sc.width, sc.height] : [1920, 1080]; },
+    onChange: f => listeners.add(f)
+  };
+})();
