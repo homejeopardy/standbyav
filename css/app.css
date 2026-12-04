@@ -164,3 +164,10 @@ footer.status button.deck.on{color:var(--ink)}
 #clockBox .cbig b{font-size:22px;font-variant-numeric:tabular-nums}#clockBox .cbig .late b{color:var(--red)}
 #clockBox .cbtns{display:flex;gap:6px;margin-top:8px}
 #clockBody .csr{display:grid;grid-template-columns:1fr auto 64px auto auto auto auto;gap:6px;align-items:center;margin:6px 0}
+/* folding inspector sections, flags */
+.insp details.more{border-top:1px solid var(--line);margin-top:10px;padding-top:4px}
+.insp details.more summary{cursor:pointer;color:var(--ink);font-size:13px;font-weight:600;padding:6px 0;list-style:none}
+.insp details.more summary::before{content:'▸ ';color:var(--dim)}
+.insp details.more[open] summary::before{content:'▾ '}
+.row .nm .flag{color:#FF5A5A;margin-right:6px;font-weight:700}
+.row .nm .tag{font-size:10px;font-weight:700;letter-spacing:.04em;color:#9FC4FF;border:1px solid #3B5A8A;border-radius:3px;padding:0 4px;margin-left:6px;vertical-align:1px}

@@ -51,8 +51,10 @@
       media.src = it.url;
       el.appendChild(media);
     }
+    let tint = null;
+    if (media) { tint = document.createElement('i'); tint.className = 'tint'; el.appendChild(tint); }
     B.content.appendChild(el);
-    L = { el, media, key, sig: '' };
+    L = { el, media, tint, key, sig: '', lsig: '' };
     B.layers.set(it.iid, L);
     return L;
   }
@@ -79,6 +81,25 @@
     s += `<text x="${w / 2}" y="${h / 2 + fs * 0.35}" fill="#fff" font-family="system-ui,sans-serif" font-weight="700" font-size="${fs}" text-anchor="middle">${escapeXml(name || '')}</text>`;
     if (!preview) s += `<text x="${w / 2}" y="${h / 2 + fs * 1.5}" fill="#9aa0a6" font-family="system-ui,sans-serif" font-size="${fs * 0.55}" text-anchor="middle">${w} × ${h}</text>`;
     B.grid.innerHTML = s + '</svg>';
+  }
+
+  /* Zoom, position, rotation, flips and colour of a picture inside its box. The picture is
+     sized to the box (swapped for a quarter turn), so Fit and Fill still work when rotated. */
+  function look(L, it, w, h) {
+    const vw = it.view || { zoom: 1, x: 0, y: 0 };
+    const sig = [w, h, vw.zoom.toFixed(4), vw.x.toFixed(4), vw.y.toFixed(4), it.rotate, it.flipH, it.flipV, it.bright, it.contrast, it.sat, it.tint, it.tintAmt].join('|');
+    if (sig === L.lsig) return;
+    L.lsig = sig;
+    const m = L.media.style, quarter = it.rotate === 90 || it.rotate === 270;
+    m.position = 'absolute'; m.left = '50%'; m.top = '50%';
+    m.width = (quarter ? h : w) + 'px'; m.height = (quarter ? w : h) + 'px';
+    m.transform = `translate(-50%,-50%) translate(${vw.x * w}px,${vw.y * h}px) scale(${vw.zoom}) rotate(${it.rotate}deg) scale(${it.flipH ? -1 : 1},${it.flipV ? -1 : 1})`;
+    const f = [];
+    if (it.bright !== 1) f.push(`brightness(${it.bright})`);
+    if (it.contrast !== 1) f.push(`contrast(${it.contrast})`);
+    if (it.sat !== 1) f.push(`saturate(${it.sat})`);
+    m.filter = f.join(' ');
+    if (L.tint) { L.tint.style.background = it.tint || 'transparent'; L.tint.style.opacity = it.tint ? it.tintAmt : 0; }
   }
 
   function render(st) {
@@ -122,7 +143,9 @@
         }
         if (it.content === 'spot') L.el.style.background = spotCss(it.spot, it.soft, h);
         const v = L.media;
+        if (v) look(L, it, w, h);
         if (v && it.isMovie) {
+          if (Math.abs(v.playbackRate - it.rate) > 0.001) v.playbackRate = it.rate;
           if (it.pos != null && v.readyState >= 1 && Math.abs(v.currentTime - it.pos) > 0.25 && !v.seeking) v.currentTime = it.pos;
           if (it.playing && v.paused) v.play().catch(() => { });
           if (!it.playing && !v.paused) v.pause();

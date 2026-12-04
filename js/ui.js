@@ -245,6 +245,7 @@ const UI = (() => {
     if (c.after === 'follow') return 'next when done';
     return '';
   }
+  const monOnly = c => (c.kind === 'sound' && c.sound.route === 'mons') || (c.kind === 'video' && c.visual.isMovie && c.visual.playSound && c.visual.route === 'mons');
   function lenText(c) { const l = Model.length(c); return typeof l === 'number' ? short(l) : (l || ''); }
 
   function renderList() {
@@ -259,7 +260,7 @@ const UI = (() => {
       html += `<div class="${cls}" data-id="${c.id}" draggable="${mode === 'edit'}">
         <span class="mark">${c.id === Engine.standby ? '▶' : ''}</span><span class="k" style="background:${col}"></span>
         <span class="num">${esc(c.num)}</span><span class="ic" title="${Model.kinds[c.kind].label}">${Model.kinds[c.kind].icon}</span>
-        <span class="nm">${esc(Model.title(c, show))}${isMissing(c) ? '<span class="miss">missing file</span>' : ''}</span>
+        <span class="nm">${c.flag ? '<span class="flag" title="Flagged for later">⚑</span>' : ''}${esc(Model.title(c, show))}${monOnly(c) ? '<span class="tag" title="Plays only on the monitors">MONITORS</span>' : ''}${isMissing(c) ? '<span class="miss">missing file</span>' : ''}</span>
         <span class="d">${c.delay > 0 ? short(c.delay) : ''}</span><span class="len">${running.has(c.id) ? 'playing' : esc(lenText(c))}</span>
         <span class="then">${esc(thenText(c, isTop))}</span><i class="prog" style="width:0"></i></div>`;
     }
@@ -598,7 +599,16 @@ const Inspector = (() => {
   const chk = (c, k, label) => `<label><input type="checkbox" data-k="${k}" data-t="bool" ${get(c, k) ? 'checked' : ''}> ${label}</label>`;
   const col = (c, k) => `<input type="color" data-k="${k}" data-t="str" value="${esc(get(c, k) || '#000000')}">`;
   const rng = (c, k, min, max, step, fmt) => `<input type="range" data-k="${k}" data-t="num" min="${min}" max="${max}" step="${step}" value="${get(c, k)}" data-fmt="${fmt}"><span class="val">${fmtVal(get(c, k), fmt)}</span>`;
-  function fmtVal(v, fmt) { if (fmt === 'db') return v <= SILENCE_DB ? '−∞ dB' : (v > 0 ? '+' : '') + Math.round(v) + ' dB'; if (fmt === 'pct') return Math.round(v * 100) + '%'; return v; }
+  function fmtVal(v, fmt) {
+    if (fmt === 'pan') return Math.abs(v) < 0.01 ? 'Centre' : Math.round(Math.abs(v) * 100) + '% ' + (v < 0 ? 'left' : 'right');
+    if (fmt === 'rate') return Math.round(v * 100) + '%';
+    if (fmt === 'duck') return v >= 0 ? 'Off' : Math.round(v) + ' dB';
+    if (fmt === 'off') return Math.abs(v) < 0.005 ? '0' : (v > 0 ? '+' : '−') + Math.round(Math.abs(v) * 100) + '%'; if (fmt === 'db') return v <= SILENCE_DB ? '−∞ dB' : (v > 0 ? '+' : '') + Math.round(v) + ' dB'; if (fmt === 'pct') return Math.round(v * 100) + '%'; return v; }
+
+  /* Sections that fold away; which ones are open is remembered in this browser. */
+  const openSecs = new Set(JSON.parse(localStorage.getItem('sav-insp-open') || '[]'));
+  const more = (id, title, inner) => `<details class="more" data-sec="${id}" ${openSecs.has(id) ? 'open' : ''}><summary>${title}</summary>${inner}</details>`;
+  const pct = (c, k, min, max, step) => rng(c, k, min, max, step, 'pct');
 
   function fileRow(c, which) {
     const o = which === 'sound' ? c.sound : c.visual;
@@ -613,6 +623,7 @@ const Inspector = (() => {
     h += f('Delay', num(c, 'delay', { min: 0, unit: 's' }));
     if (top) h += f('Then', sel(c, 'after', [['go', 'Wait for GO'], ['auto', 'Start next after…'], ['follow', 'Start next when done']]) + (c.after === 'auto' ? num(c, 'autoTime', { min: 0, unit: 's' }) : ''));
     if (top && show.settings.clock?.sections.length) h += f('Starts clock section', sel(c, 'clock', [['', '—'], ...show.settings.clock.sections.map(x => [x.id, x.name])]));
+    h += f('Flag', chk(c, 'flag', 'Flag for later') + '<span class="muted">shows ⚑ in the list</span>');
     h += f('Colour', `<input type="color" data-k="color" data-t="str" value="${esc(c.color || Model.colors[c.kind])}">${c.color ? '<button data-act="nocolor">Default</button>' : ''}`);
     h += f('Notes', `<textarea data-k="notes" data-t="str" placeholder="Shown large next to GO when this cue is standing by">${esc(c.notes)}</textarea>`, 'wide');
 
@@ -624,6 +635,13 @@ const Inspector = (() => {
       h += f('Fade in', num(c, 'sound.fadeIn', { min: 0, unit: 's' })) + f('Fade out', num(c, 'sound.fadeOut', { min: 0, unit: 's', ph: '0' }) + '<span class="muted">when stopped</span>');
       h += f('Start at', num(c, 'sound.start', { min: 0, unit: 's' })) + f('End at', num(c, 'sound.end', { min: 0, unit: 's', nullable: true, ph: 'end' }));
       h += f('Plays', num(c, 'sound.plays', { min: 0, step: 1 }) + '<span class="muted">0 = loop forever</span>');
+      let m = f('Left / right', rng(c, 'sound.pan', -1, 1, 0.05, 'pan') + (c.sound.pan ? '<button data-act="centre">Centre</button>' : ''));
+      m += f('Speed', rng(c, 'sound.rate', 0.5, 2, 0.05, 'rate'));
+      m += f('', chk(c, 'sound.pitch', 'Pitch changes with speed') + '<span class="muted">off = same pitch</span>');
+      m += f('Fade shape', sel(c, 'sound.shape', [['even', 'Even (steady in dB)'], ['smooth', 'Smooth S-curve'], ['linear', 'Straight line']]));
+      m += f('Duck others', rng(c, 'sound.duck', -40, 0, 1, 'duck'));
+      m += f('Duck over', num(c, 'sound.duckTime', { min: 0, unit: 's' }) + '<span class="muted">down and back up</span>');
+      h += more('sound', 'More sound settings', m);
     }
     if (c.kind === 'video') h += visual(c, show);
     if (c.kind === 'fade') {
@@ -655,6 +673,7 @@ const Inspector = (() => {
       h += fileRow(c, 'visual');
       h += f('Fit', sel(c, 'visual.fit', [['fit', 'Fit (whole picture)'], ['fill', 'Fill (crop edges)'], ['stretch', 'Stretch']]));
       if (v.isMovie) {
+        h += f('Speed', rng(c, 'visual.rate', 0.25, 2, 0.05, 'rate'));
         if (v.duration) h += f('Length', `<span class="muted">${clock(v.duration)}</span>`);
         h += f('Start at', num(c, 'visual.start', { min: 0, unit: 's' })) + f('End at', num(c, 'visual.end', { min: 0, unit: 's', nullable: true, ph: 'end' }));
         h += f('Plays', num(c, 'visual.plays', { min: 0, step: 1 }) + '<span class="muted">0 = loop forever</span>');
@@ -681,7 +700,26 @@ const Inspector = (() => {
         h += f('…to size', num(c, 'visual.spot.toSize', { min: 0.02, max: 1, step: 0.01, nullable: true, ph: 'same' }));
       }
     }
+    if (v.content === 'media') {
+      let m = f('Zoom', pct(c, 'visual.zoom', 0.25, 4, 0.01)) + f('Across', rng(c, 'visual.x', -1, 1, 0.01, 'off')) + f('Down', rng(c, 'visual.y', -1, 1, 0.01, 'off'));
+      m += f('', '<button data-act="resetview">Reset position</button>');
+      m += f('Slow zoom over', num(c, 'visual.drift.time', { min: 0, unit: 's' }) + '<span class="muted">0 = stay still</span>');
+      if (v.drift.time > 0) {
+        m += f('…to zoom', num(c, 'visual.drift.zoom', { min: 0.25, max: 4, step: 0.05, nullable: true, ph: 'same' }) + '<span class="muted">1 = 100%</span>');
+        m += f('…to across', num(c, 'visual.drift.x', { min: -1, max: 1, step: 0.01, nullable: true, ph: 'same' }));
+        m += f('…to down', num(c, 'visual.drift.y', { min: -1, max: 1, step: 0.01, nullable: true, ph: 'same' }));
+      }
+      m += f('Rotate', sel(c, 'visual.rotate', [['0', 'None'], ['90', '90° right'], ['180', '180°'], ['270', '90° left']], 'int'));
+      m += f('Flip', chk(c, 'visual.flipH', 'Left–right') + ' ' + chk(c, 'visual.flipV', 'Upside down'));
+      h += more('frame', 'Zoom, position and rotation', m);
+      let k = f('Brightness', pct(c, 'visual.bright', 0, 2, 0.01)) + f('Contrast', pct(c, 'visual.contrast', 0, 2, 0.01)) + f('Colour', pct(c, 'visual.sat', 0, 2, 0.01));
+      k += f('Tint', `<label><input type="checkbox" data-act="tint" ${v.tint ? 'checked' : ''}> Tint</label>${v.tint ? col(c, 'visual.tint') : ''}`);
+      if (v.tint) k += f('Tint amount', pct(c, 'visual.tintAmt', 0, 1, 0.01));
+      k += f('', '<button data-act="resetlook">Reset colour</button>');
+      h += more('look', 'Brightness and colour', k);
+    }
     h += '<div class="sec"></div>';
+    h += f('Replaces', chk(c, 'visual.replace', 'Fade out what else is on this box') + '<span class="muted">over the fade in</span>');
     h += f('Opacity', rng(c, 'visual.opacity', 0, 1, 0.01, 'pct'));
     h += f('Fade in', num(c, 'visual.fadeIn', { min: 0, unit: 's' })) + f('Fade out', num(c, 'visual.fadeOut', { min: 0, unit: 's' }) + '<span class="muted">when stopped</span>');
     h += f('Clear after', num(c, 'visual.clearAfter', { min: 0, unit: 's' }) + '<span class="muted">0 = stays up</span>');
@@ -689,7 +727,7 @@ const Inspector = (() => {
   }
 
   // Changing one of these redraws the inspector (other fields appear or go)
-  const RESHAPE = ['after', 'visual.content', 'visual.playSound', 'fade.stop', 'fade.changeSound', 'fade.changePicture', 'visual.spot.moveTime'];
+  const RESHAPE = ['visual.drift.time', 'after', 'visual.content', 'visual.playSound', 'fade.stop', 'fade.changeSound', 'fade.changePicture', 'visual.spot.moveTime'];
 
   function wire(root, c) {
     let snapped = false;
@@ -702,6 +740,7 @@ const Inspector = (() => {
         case 'num': v = el.value === '' ? 0 : parseFloat(el.value); if (!isFinite(v)) return; break;
         case 'nnum': v = el.value === '' ? null : parseFloat(el.value); if (v !== null && !isFinite(v)) return; break;
         case 'bool': v = el.checked; break;
+        case 'int': v = parseInt(el.value, 10) || 0; break;
         default: v = el.value;
       }
       if (k === 'visual.surface' && v === '') v = null;
@@ -716,6 +755,11 @@ const Inspector = (() => {
     };
     root.addEventListener('input', e => { if (e.target.type !== 'checkbox' && e.target.tagName !== 'SELECT') onInput(e); });
     root.addEventListener('change', e => { if (e.target.type === 'checkbox' || e.target.tagName === 'SELECT') onInput(e); });
+    root.addEventListener('toggle', e => {
+      const d = e.target; if (!d.dataset?.sec) return;
+      if (d.open) openSecs.add(d.dataset.sec); else openSecs.delete(d.dataset.sec);
+      localStorage.setItem('sav-insp-open', JSON.stringify([...openSecs]));
+    }, true);
     root.addEventListener('click', e => {
       const b = e.target.closest('[data-act]'); if (!b) return;
       const a = b.dataset.act;
@@ -727,6 +771,10 @@ const Inspector = (() => {
       if (a === 'down') return UI.nudge(c.id, 1);
       if (a === 'out') return UI.outOfGroup(c.id);
       if (a === 'nocolor') { UI.snapshot(); c.color = null; return UI.changed(true); }
+      if (a === 'centre') { UI.snapshot(); c.sound.pan = 0; liveApply(c, 'sound.pan'); return UI.changed(true); }
+      if (a === 'resetview') { UI.snapshot(); Object.assign(c.visual, { zoom: 1, x: 0, y: 0, rotate: 0, flipH: false, flipV: false }); liveApply(c, 'visual.zoom'); return UI.changed(true); }
+      if (a === 'resetlook') { UI.snapshot(); Object.assign(c.visual, { bright: 1, contrast: 1, sat: 1, tint: null }); return UI.changed(true); }
+      if (a === 'tint') { UI.snapshot(); c.visual.tint = b.checked ? '#3060FF' : null; return UI.changed(true); }
       if (a === 'bg') { UI.snapshot(); c.visual.bg = b.checked ? '#000000' : null; return UI.changed(true); }
     });
   }
@@ -737,6 +785,16 @@ const Inspector = (() => {
       if (!r.alive || r.cue !== c || r.stopping) continue;
       if (k === 'sound.db' && r.snd) Sound.fadeTo(r.snd, c.sound.db, 0.05);
       if (k === 'visual.db' && r.snd) Sound.fadeTo(r.snd, c.visual.db, 0.05);
+      if (k === 'sound.pan' && r.snd) Sound.setPan(r.snd, c.sound.pan);
+      if ((k === 'sound.rate' || k === 'sound.pitch') && r.snd) Sound.setRate(r.snd, c.sound.rate, c.sound.pitch);
+      if (k === 'sound.shape' && r.snd) r.snd.shape = c.sound.shape;
+      if (k === 'visual.rate' && r.vis) {   // keep the movie where it is, carry on at the new speed
+        const old = r.vis.rate || 1, el = (now() - r.vis.mediaT0) * old;
+        r.vis.mediaT0 = now() - el / (c.visual.rate || 1);
+        if (r.snd) Sound.setRate(r.snd, c.visual.rate, false);
+      }
+      if (r.vis) r.vis.rate = c.visual.rate || 1;
+      if (/^visual\.(zoom|x|y)$/.test(k) && r.vis && !r.vis.drift) r.vis.view = { zoom: c.visual.zoom, x: c.visual.x, y: c.visual.y };
       if (k === 'visual.opacity' && r.vis && !r.vis.fade) r.vis.opacity = c.visual.opacity;
       if (k.startsWith('visual.spot.') && r.vis && !r.vis.move) r.vis.spot = { x: c.visual.spot.x, y: c.visual.spot.y, size: c.visual.spot.size };
     }

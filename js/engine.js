@@ -34,8 +34,9 @@ const Model = {
     return o ? o.name + ' · ' + sf.name : sf.name;
   },
   newCue(kind, num) {
-    const c = { id: uid(), kind, num: num || '', name: '', delay: 0, after: 'go', autoTime: 0, notes: '', color: null };
-    if (kind === 'sound') c.sound = { file: null, fileName: '', duration: null, db: 0, fadeIn: 0, fadeOut: 0, start: 0, end: null, plays: 1, route: 'both' };
+    const c = { id: uid(), kind, num: num || '', name: '', delay: 0, after: 'go', autoTime: 0, notes: '', color: null, flag: false };
+    if (kind === 'sound') c.sound = { file: null, fileName: '', duration: null, db: 0, fadeIn: 0, fadeOut: 0, start: 0, end: null, plays: 1, route: 'both',
+      pan: 0, rate: 1, pitch: true, duck: 0, duckTime: 1, shape: 'even' };
     if (kind === 'video') c.visual = Model.newVisual('media');
     if (kind === 'group') c.children = [];
     if (kind === 'fade') c.fade = { target: null, changeSound: true, db: SILENCE_DB, changePicture: false, opacity: 0, duration: 3, stop: true };
@@ -47,7 +48,9 @@ const Model = {
       start: 0, end: null, plays: 1, atEnd: 'clear', playSound: true, db: 0, route: 'mains',
       text: content === 'text' ? 'Title' : '', textSize: 0.1, textColor: '#FFFFFF', align: 'center', bg: null,
       colour: '#000000', spot: { x: 0.5, y: 0.5, size: 0.25, soft: 0.5, toX: null, toY: null, toSize: null, moveTime: 0 },
-      opacity: 1, fadeIn: content === 'media' ? 0 : 1, fadeOut: 1, clearAfter: 0 };
+      opacity: 1, fadeIn: content === 'media' ? 0 : 1, fadeOut: 1, clearAfter: 0,
+      zoom: 1, x: 0, y: 0, drift: { time: 0, zoom: null, x: null, y: null }, replace: false,
+      rotate: 0, flipH: false, flipV: false, bright: 1, contrast: 1, sat: 1, tint: null, tintAmt: 0.4, rate: 1 };
   },
   /** Every cue, depth first, with its parent. */
   *walk(list, parent = null) {
@@ -80,13 +83,13 @@ const Model = {
     if (c.kind === 'sound') {
       const s = c.sound; if (s.duration == null) return null;
       if (s.plays === 0) return 'loop';
-      return ((s.end ?? s.duration) - s.start) * Math.max(1, s.plays);
+      return ((s.end ?? s.duration) - s.start) * Math.max(1, s.plays) / (s.rate || 1);
     }
     if (c.kind === 'video') {
       const v = c.visual;
       if (v.content === 'media' && v.isMovie && v.duration != null) {
         if (v.plays === 0) return 'loop';
-        return ((v.end ?? v.duration) - v.start) * Math.max(1, v.plays);
+        return ((v.end ?? v.duration) - v.start) * Math.max(1, v.plays) / (v.rate || 1);
       }
       return v.clearAfter > 0 ? v.clearAfter : 'stays up';
     }
@@ -114,6 +117,7 @@ const Model = {
       if (c.kind === 'video') {
         const v = Object.assign(Model.newVisual(c.visual?.content || 'media'), c.visual || {});
         v.spot = Object.assign(Model.newVisual('spot').spot, v.spot || {});
+        v.drift = Object.assign(Model.newVisual('media').drift, v.drift || {});
         c.visual = v;
       }
       if (c.kind === 'group') c.children = c.children || [];
@@ -231,7 +235,8 @@ const Engine = (() => {
     if (h && h.url === url && !h.used) { h.used = true; prepared.delete(r.cue.id); }
     else h = Sound.prepare(url);
     const { wholeLoop } = soundOpts(s);
-    r.snd = Sound.play(h, { db: s.db, fadeIn: s.fadeIn, route: s.route, start: s.start || 0, loop: wholeLoop && s.plays === 0 });
+    r.snd = Sound.play(h, { db: s.db, fadeIn: s.fadeIn, route: s.route, start: s.start || 0, loop: wholeLoop && s.plays === 0,
+      pan: s.pan, rate: s.rate, pitch: s.pitch, shape: s.shape });
     r.playIndex = 0;
     r.snd.el.addEventListener('ended', () => {
       if (r.stopping || !r.alive) return;
@@ -258,7 +263,15 @@ const Engine = (() => {
 
   async function startVisual(r) {
     const v = r.cue.visual;
-    r.vis = { opacity: 0, fade: { from: 0, to: v.opacity, t0: now(), dur: (v.fadeIn || 0) * 1000 }, mediaT0: now(), wraps: 0 };
+    r.vis = { opacity: 0, fade: { from: 0, to: v.opacity, t0: now(), dur: (v.fadeIn || 0) * 1000 }, mediaT0: now(), wraps: 0, rate: v.rate || 1,
+      view: { zoom: v.zoom ?? 1, x: v.x || 0, y: v.y || 0 } };
+    const d = v.drift;
+    if (d && d.time > 0 && (d.zoom != null || d.x != null || d.y != null)) r.vis.drift = { t0: now(), dur: d.time * 1000 };
+    // Replaces the picture in its box: whatever else is up on the same box fades out as this fades in
+    if (v.replace) {
+      const sf = Projection.surfaceOf(v);
+      for (const o of runs) if (o !== r && o.alive && o.vis && !o.stopping && Projection.surfaceOf(o.cue.visual) === sf) stop(o, v.fadeIn || 0);
+    }
     if (v.content === 'spot') {
       r.vis.spot = { x: v.spot.x, y: v.spot.y, size: v.spot.size };
       if (v.spot.moveTime > 0 && (v.spot.toX != null || v.spot.toSize != null))
@@ -268,7 +281,7 @@ const Engine = (() => {
       r.vis.url = v.file ? await Store.url(v.file) : null;
       if (!r.vis.url) { r.error = 'missing file'; finish(r); retire(r); return; }
       if (v.isMovie && v.playSound) {
-        r.snd = Sound.play(Sound.prepare(r.vis.url), { db: v.db, fadeIn: v.fadeIn, route: v.route, start: v.start || 0, loop: false });
+        r.snd = Sound.play(Sound.prepare(r.vis.url), { db: v.db, fadeIn: v.fadeIn, route: v.route, start: v.start || 0, loop: false, rate: v.rate, pitch: false });
       }
     }
     if (!(v.content === 'media' && v.isMovie) && !(v.clearAfter > 0)) finish(r);   // stays up: done for follows
@@ -278,7 +291,7 @@ const Engine = (() => {
   function moviePos(r) {
     const v = r.cue.visual;
     const len = Math.max(0.05, (v.end ?? v.duration ?? 1e9) - (v.start || 0));
-    const el = (now() - r.vis.mediaT0) / 1000;
+    const el = (now() - r.vis.mediaT0) / 1000 * (v.rate || 1);
     const k = Math.floor(el / len);
     if (v.plays !== 0 && k >= v.plays) return { pos: (v.end ?? v.duration ?? 0), ended: true, k };
     return { pos: (v.start || 0) + (el - k * len), ended: false, k };
@@ -292,6 +305,12 @@ const Engine = (() => {
       const k = f.dur > 0 ? clamp((now() - f.t0) / f.dur, 0, 1) : 1;
       vis.opacity = f.from + (f.to - f.from) * k;
       if (k >= 1) { vis.fade = null; if (f.thenStop) { if (r.snd) Sound.stop(r.snd); retire(r); return; } }
+    }
+    if (vis.drift) {   // slow zoom: straight and steady, like a rostrum camera
+      const k = clamp((now() - vis.drift.t0) / vis.drift.dur, 0, 1), d = v.drift;
+      const z0 = v.zoom ?? 1, x0 = v.x || 0, y0 = v.y || 0;
+      vis.view = { zoom: z0 + ((d.zoom ?? z0) - z0) * k, x: x0 + ((d.x ?? x0) - x0) * k, y: y0 + ((d.y ?? y0) - y0) * k };
+      if (k >= 1) vis.drift = null;
     }
     if (vis.move) {
       const k = clamp((now() - vis.move.t0) / vis.move.dur, 0, 1), e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
@@ -392,6 +411,7 @@ const Engine = (() => {
       else if (r.cue.kind === 'wait' && t - r.t0 >= r.cue.wait.duration * 1000) { finish(r); retire(r); }
       else if (r.cue.kind === 'fade' && t >= r.fadeEnd) { finish(r); retire(r); }
     }
+    applyDucking();
     const due = follows.filter(f => t >= f.at);
     if (due.length) {
       follows = follows.filter(f => t < f.at);
@@ -399,6 +419,19 @@ const Engine = (() => {
     }
   }
   setInterval(tick, 15);
+
+  /* Ducking: while a sound set to duck others is playing, every other sound is lowered by its
+     amount (the deepest one wins), and comes back up when it stops. */
+  function applyDucking() {
+    const duckers = runs.filter(r => r.alive && r.state === 'run' && !r.stopping && r.snd && r.cue.kind === 'sound' && r.cue.sound.duck < 0);
+    for (const r of runs) {
+      if (!r.alive || !r.snd) continue;
+      let db = 0, time = 1;
+      for (const d of duckers) if (d !== r && d.cue.sound.duck < db) { db = d.cue.sound.duck; time = d.cue.sound.duckTime ?? 1; }
+      if (r.duckDb === undefined) r.duckDb = 0;
+      if (db !== r.duckDb) { const up = db > r.duckDb; r.duckDb = db; Sound.duck(r.snd, db, up ? Math.max(time, 0.5) : time); }
+    }
+  }
 
   /* Gets the sound for the cue standing by (and its group) ready, so GO is instant. */
   async function prepareUpcoming() {
@@ -424,12 +457,12 @@ const Engine = (() => {
       const s = c.sound;
       if (s.duration == null) return { elapsed: el };
       if (s.plays === 0) return { elapsed: el, loop: true };
-      return { elapsed: el, total: ((s.end ?? s.duration) - s.start) * Math.max(1, s.plays) };
+      return { elapsed: el, total: ((s.end ?? s.duration) - s.start) * Math.max(1, s.plays) / (s.rate || 1) };
     }
     if (c.kind === 'video') {
       const v = c.visual;
       if (v.clearAfter > 0) return { elapsed: el, total: v.clearAfter };
-      if (v.isMovie && v.duration != null) return v.plays === 0 ? { elapsed: el, loop: true } : { elapsed: el, total: ((v.end ?? v.duration) - v.start) * Math.max(1, v.plays) };
+      if (v.isMovie && v.duration != null) return v.plays === 0 ? { elapsed: el, loop: true } : { elapsed: el, total: ((v.end ?? v.duration) - v.start) * Math.max(1, v.plays) / (v.rate || 1) };
       return { elapsed: el, up: true };
     }
     if (c.kind === 'wait') return { elapsed: el, total: c.wait.duration };

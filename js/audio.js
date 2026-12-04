@@ -71,26 +71,31 @@ const Sound = (() => {
     el.src = url;
     const src = ctx.createMediaElementSource(el);
     const up = bus();               // mono files come out of both sides
+    const pan = ctx.createStereoPanner();
     const g = ctx.createGain(); g.gain.value = 0;
-    src.connect(up); up.connect(g);
-    return { el, src, up, g, url, routed: false, stopped: false };
+    const dk = ctx.createGain();    // ducking, kept apart from the cue's own level and fades
+    src.connect(up); up.connect(pan); pan.connect(g); g.connect(dk);
+    return { el, src, up, pan, g, dk, url, routed: false, stopped: false, shape: 'even' };
   }
 
-  /** Starts a sound. opts: { db, fadeIn, route: 'both'|'mains'|'mons', start, loop } */
+  /** Starts a sound. opts: { db, fadeIn, route: 'both'|'mains'|'mons', start, loop, pan, rate, pitch, shape } */
   function play(h, opts) {
     if (!h) return null;
     const route = opts.route || 'both';
     if (!h.routed) {
-      if (route !== 'mons') h.g.connect(mains);
-      if (route !== 'mains') h.g.connect(mons);
+      if (route !== 'mons') h.dk.connect(mains);
+      if (route !== 'mains') h.dk.connect(mons);
       h.routed = true;
     }
     h.el.loop = !!opts.loop;
+    h.shape = opts.shape || 'even';
+    setPan(h, opts.pan || 0);
+    setRate(h, opts.rate || 1, opts.pitch);
     try { h.el.currentTime = opts.start || 0; } catch (e) { }
     const target = dbToGain(opts.db ?? 0);
     const t = ctx.currentTime;
     h.g.gain.cancelScheduledValues(t);
-    if (opts.fadeIn > 0) { h.g.gain.setValueAtTime(0, t); curve(h.g.gain, 0, target, opts.fadeIn); }
+    if (opts.fadeIn > 0) { h.g.gain.setValueAtTime(0, t); curve(h.g.gain, 0, target, opts.fadeIn, h.shape); }
     else h.g.gain.setValueAtTime(target, t);
     h.level = opts.db ?? 0;
     const p = h.el.play();
@@ -98,15 +103,18 @@ const Sound = (() => {
     return h;
   }
 
-  /** A fade that sounds even: steps in decibels, not in raw gain. */
-  function curve(param, from, to, sec) {
+  /** A fade. 'even' steps in decibels (sounds steady); 'smooth' is an S-curve that eases in and
+      out; 'linear' is a straight line in raw level (quick to drop at first, long tail). */
+  function curve(param, from, to, sec, shape = 'even') {
     const t = ctx.currentTime + 0.01;
     const n = Math.max(2, Math.ceil(sec * 40));
     const a = from > 0 ? 20 * Math.log10(from) : SILENCE_DB, b = to > 0 ? 20 * Math.log10(to) : SILENCE_DB;
     const pts = new Float32Array(n);
     for (let i = 0; i < n; i++) {
       const k = i / (n - 1);
-      pts[i] = (i === n - 1) ? to : dbToGain(a + (b - a) * k);
+      if (shape === 'linear') pts[i] = from + (to - from) * k;
+      else if (shape === 'smooth') { const e = (1 - Math.cos(Math.PI * k)) / 2; pts[i] = from + (to - from) * e; }
+      else pts[i] = (i === n - 1) ? to : dbToGain(a + (b - a) * k);
     }
     if (to === 0) pts[n - 1] = 0;
     if (from === 0) pts[0] = 0;
@@ -121,15 +129,32 @@ const Sound = (() => {
     p.cancelScheduledValues(t);
     p.setValueAtTime(cur, t);
     const target = dbToGain(db);
-    if (sec > 0) curve(p, cur, target, sec); else p.setValueAtTime(target, t);
+    if (sec > 0) curve(p, cur, target, sec, h.shape); else p.setValueAtTime(target, t);
     h.level = db;
+  }
+
+  /** Left/right: -1 left, 0 centre, 1 right. */
+  function setPan(h, v) { if (h && h.pan && ctx) h.pan.pan.setTargetAtTime(clamp(v, -1, 1), ctx.currentTime, 0.02); }
+  /** Speed. pitch = true changes the pitch with the speed (like a tape); false keeps it. */
+  function setRate(h, r, pitch = true) {
+    if (!h) return;
+    h.el.preservesPitch = !pitch;
+    h.el.playbackRate = clamp(r || 1, 0.25, 4);
+  }
+  /** Lowers a sound under another one (db below 0), or brings it back (0). */
+  function duck(h, db, sec) {
+    if (!h || h.stopped || !ctx || !h.dk) return;
+    const p = h.dk.gain, t = ctx.currentTime, cur = p.value;
+    p.cancelScheduledValues(t); p.setValueAtTime(cur, t);
+    const target = dbToGain(db);
+    if (sec > 0) curve(p, cur, target, sec, 'smooth'); else p.setValueAtTime(target, t);
   }
 
   function stop(h) {
     if (!h || h.stopped) return;
     h.stopped = true;
     try { h.el.pause(); } catch (e) { }
-    try { h.g.disconnect(); h.up.disconnect(); h.src.disconnect(); } catch (e) { }
+    try { h.dk?.disconnect(); h.g.disconnect(); h.pan?.disconnect(); h.up.disconnect(); h.src.disconnect(); } catch (e) { }
     h.el.removeAttribute('src');
     try { h.el.load(); } catch (e) { }
   }
@@ -151,7 +176,7 @@ const Sound = (() => {
   }
 
   return {
-    ensure, prepare, play, fadeTo, stop, devices,
+    ensure, prepare, play, fadeTo, stop, devices, setPan, setRate, duck,
     get ready() { return !!ctx && ctx.state === 'running'; },
     get channels() { return channels; },
     get prefs() { return prefs; },

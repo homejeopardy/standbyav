@@ -17,6 +17,8 @@ body.preview{cursor:default}
 .item video,.item img{width:100%;height:100%;object-fit:contain;display:block}
 .item.fill video,.item.fill img{object-fit:cover}
 .item.stretch video,.item.stretch img{object-fit:fill}
+.item{isolation:isolate}
+.item .tint{position:absolute;inset:0;mix-blend-mode:color;pointer-events:none}
 .item.text{align-items:center;justify-content:center;padding:4% 6%;box-sizing:border-box;font-family:system-ui,-apple-system,"Helvetica Neue",sans-serif;font-weight:700;line-height:1.15;white-space:pre-wrap}
 #masks{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:100}
 #hint{position:fixed;inset:auto 0 30% 0;margin:auto;width:max-content;max-width:90%;padding:18px 26px;border-radius:12px;background:#FFB020;color:#1C1D20;font:700 22px system-ui,sans-serif;text-align:center;cursor:pointer}
@@ -28,6 +30,6 @@ body.preview #hint{display:none}
 <div id="stage"><svg id="masks"></svg></div>
 <div id="hint">Click here to fill this screen<small>Or press any key. Do this once each time the window opens.</small></div>
 <script src="js/warp.js?v=2"></script>
-<script src="js/projector.js?v=2"></script>
+<script src="js/projector.js?v=3"></script>
 </body>
 </html>
