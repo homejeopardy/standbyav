@@ -144,7 +144,9 @@ const UI = (() => {
     return null;
   }
   function ensureSurface() {
-    if (!show.settings.surfaces.length) show.settings.surfaces.push(Model.newSurface(1));
+    const st = show.settings;
+    if (!st.outputs.length) st.outputs.push(Model.newOutput(1));
+    if (!st.surfaces.length) st.surfaces.push(Model.newSurface(1, st.outputs[0].id, true));
   }
 
   function pickFiles(accept) { const i = $('#fileInput'); i.accept = accept; i.multiple = !pendingFileFor; i.click(); }
@@ -583,7 +585,7 @@ const Inspector = (() => {
     const sfs = show.settings.surfaces;
     let h = '<div class="sec"></div>';
     h += f('Shows', sel(c, 'visual.content', [['media', 'Video or picture'], ['text', 'Text'], ['colour', 'Black or colour'], ['spot', 'Spotlight']]));
-    h += f('On', sfs.length ? sel(c, 'visual.surface', [['', sfs[0].name + ' (first)']].concat(sfs.slice(1).map(s => [s.id, s.name]))) : '<span class="muted">No surfaces yet: open Projection</span>');
+    h += f('On', sfs.length ? sel(c, 'visual.surface', [['', Model.surfaceLabel(show, sfs[0]) + ' (first)']].concat(sfs.slice(1).map(s => [s.id, Model.surfaceLabel(show, s)]))) : '<span class="muted">No boxes yet: open Projection</span>');
     if (v.content === 'media') {
       h += fileRow(c, 'visual');
       h += f('Fit', sel(c, 'visual.fit', [['fit', 'Fit (whole picture)'], ['fill', 'Fill (crop edges)'], ['stretch', 'Stretch']]));

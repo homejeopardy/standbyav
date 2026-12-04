@@ -1,13 +1,14 @@
 /* Standby AV: projection, main-page side.
-   Opens one window per surface (on its projector, or as a test window), works out what each
-   surface should show from the running video cues, and sends it to those windows and to the
-   small previews in the page, about 60 times a second. */
+   A projector (an "output") is one window, on its screen or as a test window. It holds one or
+   more boxes ("surfaces"), each a separately corner-pinned area of its picture. This works out
+   what every box should show from the running video cues, and sends it to the projector
+   windows and to the small previews in the page, about 60 times a second. */
 'use strict';
 
 const Projection = (() => {
-  const wins = new Map();        // surface id -> Window
+  const wins = new Map();        // output id -> Window
   const previews = new Map();    // element -> { surfaceId, flat }
-  const grid = new Set();        // surface ids showing the test grid
+  const grid = new Set();        // box (surface) ids showing the test grid
   let details = null;            // ScreenDetails (Window Management API)
   let bo = { on: false, v: 0, from: 0, t0: 0, dur: 1000 };
   const listeners = new Set();
@@ -15,6 +16,8 @@ const Projection = (() => {
 
   const show = () => Engine.show;
   const surfaces = () => show()?.settings.surfaces || [];
+  const outputs = () => show()?.settings.outputs || [];
+  const boxesOn = id => surfaces().filter(s => s.output === id);
   const surfaceOf = v => (surfaces().find(s => s.id === v.surface) || surfaces()[0] || null);
 
   async function loadScreens(ask) {
@@ -32,7 +35,7 @@ const Projection = (() => {
   }
 
   function screens() { return details ? details.screens : []; }
-  function screenFor(sf) { return sf.screen === 'window' ? null : screens().find(s => s.label === sf.screen) || null; }
+  function screenFor(o) { return !o || o.screen === 'window' ? null : screens().find(s => s.label === o.screen) || null; }
 
   function status(sf) {
     const open = isOpen(sf.id);
@@ -57,7 +60,7 @@ const Projection = (() => {
   }
   function close(id) { const w = wins.get(id); if (w && !w.closed) w.close(); wins.delete(id); emit(); }
   function isOpen(id) { const w = wins.get(id); return !!w && !w.closed; }
-  function openAll() { surfaces().forEach(sf => { if (!isOpen(sf.id)) open(sf); }); }
+  function openAll() { outputs().forEach(o => { if (!isOpen(o.id)) open(o); }); }
 
   function setBlackout(on, fade = 1) {
     if (on === bo.on) return;
@@ -81,16 +84,22 @@ const Projection = (() => {
   function frame() {
     const k = bo.dur > 0 ? clamp((now() - bo.t0) / bo.dur, 0, 1) : 1;
     bo.v = bo.from + ((bo.on ? 1 : 0) - bo.from) * k;
-    for (const sf of surfaces()) {
-      const st = { surface: sf, items: items(sf.id), grid: grid.has(sf.id), blackout: bo.v };
-      const w = wins.get(sf.id);
+    const boxes = new Map(surfaces().map(sf => [sf.id, { surface: sf, items: items(sf.id), grid: grid.has(sf.id) }]));
+    for (const o of outputs()) {
+      const st = { output: o, boxes: boxesOn(o.id).map(sf => boxes.get(sf.id)), blackout: bo.v };
+      const w = wins.get(o.id);
       if (w && !w.closed) { try { w.PJ?.render(st); } catch (e) { } }
-      for (const [el, p] of previews) {
-        if (p.surfaceId !== sf.id) continue;
-        try { el.contentWindow?.PJ?.render(Object.assign({}, st, { grid: st.grid || p.grid })); } catch (e) { }
-      }
     }
-    for (const [el] of previews) if (!el.isConnected) previews.delete(el);
+    for (const [el, p] of previews) {
+      if (!el.isConnected) { previews.delete(el); continue; }
+      let st;
+      if (p.surfaceId) { const b = boxes.get(p.surfaceId); if (!b) continue; st = { boxes: [b], blackout: bo.v }; }
+      else {
+        const o = outputs().find(x => x.id === p.outputId); if (!o) continue;
+        st = { output: o, boxes: boxesOn(o.id).map(sf => (p.grid && !boxes.get(sf.id).items.length) ? Object.assign({}, boxes.get(sf.id), { grid: true }) : boxes.get(sf.id)), blackout: bo.v };
+      }
+      try { el.contentWindow?.PJ?.render(st); } catch (e) { }
+    }
   }
   (function loop() { frame(); requestAnimationFrame(loop); })();
   setInterval(() => { if (document.hidden) frame(); }, 40);   // keep fades going if this tab is hidden
@@ -102,9 +111,11 @@ const Projection = (() => {
     get supported() { return 'getScreenDetails' in window; },
     gridOn: id => grid.has(id),
     setGrid(id, on) { if (on) grid.add(id); else grid.delete(id); emit(); },
-    /** A preview <iframe> of a surface. flat = without corner pin and masks. */
-    addPreview(el, surfaceId, opts = {}) { previews.set(el, { surfaceId, flat: !!opts.flat, grid: !!opts.grid }); },
-    outputSize(sf) { const sc = screenFor(sf); return sc ? [sc.width, sc.height] : [1920, 1080]; },
+    /** A preview <iframe>: of one box, flat (load it with ?preview&flat), or of a whole projector. */
+    previewBox(el, surfaceId) { previews.set(el, { surfaceId }); },
+    previewOutput(el, outputId, opts = {}) { previews.set(el, { outputId, grid: !!opts.grid }); },
+    outputSize(o) { const sc = screenFor(o); return sc ? [sc.width, sc.height] : [1920, 1080]; },
+    boxesOn,
     onChange: f => listeners.add(f)
   };
 })();

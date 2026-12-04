@@ -17,10 +17,21 @@ const Model = {
 
   newShow(name) {
     return { id: uid(), name: name || 'Untitled show', modified: Date.now(), version: 1, cues: [],
-      settings: { surfaces: [], fadeAllTime: 3, panicTime: 0.5 } };
+      settings: { outputs: [], surfaces: [], fadeAllTime: 3, panicTime: 0.5 } };
   },
-  newSurface(n) {
-    return { id: uid(), name: 'Projector ' + n, screen: 'window', corners: [[0, 0], [1, 0], [1, 1], [0, 1]], masks: [], brightness: 1 };
+  /** A projector: one output window, on a screen or as a test window. */
+  newOutput(n) { return { id: uid(), name: 'Projector ' + n, screen: 'window' }; },
+  /** A box: one area of a projector's picture with its own corner pin. The first box on a
+      projector fills it; later ones start as a smaller box so they're easy to see and drag. */
+  newSurface(n, outputId, first = true) {
+    const k = first ? 0 : 0.25 + ((n % 3) - 1) * 0.08;
+    const corners = first ? [[0, 0], [1, 0], [1, 1], [0, 1]] : [[k, k], [k + 0.35, k], [k + 0.35, k + 0.35], [k, k + 0.35]];
+    return { id: uid(), name: 'Box ' + n, output: outputId, corners, masks: [], brightness: 1 };
+  },
+  /** "Projector 1 · Box 2", or just the box name when there's one projector with one box. */
+  surfaceLabel(show, sf) {
+    const o = show.settings.outputs.find(x => x.id === sf.output);
+    return o ? o.name + ' · ' + sf.name : sf.name;
   },
   newCue(kind, num) {
     const c = { id: uid(), kind, num: num || '', name: '', delay: 0, after: 'go', autoTime: 0, notes: '', color: null };
@@ -85,9 +96,17 @@ const Model = {
   },
   /** Fills in anything an older or hand-edited show is missing. */
   migrate(show) {
-    show.settings = Object.assign({ surfaces: [], fadeAllTime: 3, panicTime: 0.5 }, show.settings || {});
+    show.settings = Object.assign({ outputs: [], surfaces: [], fadeAllTime: 3, panicTime: 0.5 }, show.settings || {});
+    const outs = show.settings.outputs;
     for (const s of show.settings.surfaces) {
       s.corners = s.corners || [[0, 0], [1, 0], [1, 1], [0, 1]]; s.masks = s.masks || []; if (s.brightness == null) s.brightness = 1;
+      // Before boxes, each surface was its own projector: make it a projector with one box.
+      if (!s.output || !outs.some(o => o.id === s.output)) {
+        const o = { id: uid(), name: s.name || 'Projector ' + (outs.length + 1), screen: s.screen || 'window' };
+        outs.push(o); s.output = o.id;
+        if (/^Projector \d+$/.test(s.name || '')) s.name = 'Box 1';
+      }
+      delete s.screen;
     }
     for (const [c] of Model.walk(show.cues || [])) {
       const base = Model.newCue(c.kind);

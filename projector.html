@@ -8,26 +8,26 @@
 html,body{margin:0;height:100%;background:#000;overflow:hidden;cursor:none}
 body.preview{cursor:default}
 #stage{position:absolute;inset:0;overflow:hidden}
-#warp{position:absolute;left:0;top:0;transform-origin:0 0;overflow:hidden;background:#000}
-#content{position:absolute;inset:0;z-index:0}
-#dim{z-index:1}#grid{z-index:2}
+.warp{position:absolute;left:0;top:0;transform-origin:0 0;overflow:hidden}
+.content{position:absolute;inset:0;z-index:0}
+.dim{position:absolute;inset:0;background:#000;pointer-events:none;z-index:1}
+.grid{position:absolute;inset:0;pointer-events:none;z-index:2}
+.grid svg{display:block}
 .item{position:absolute;inset:0;display:flex;overflow:hidden}
 .item video,.item img{width:100%;height:100%;object-fit:contain;display:block}
 .item.fill video,.item.fill img{object-fit:cover}
 .item.stretch video,.item.stretch img{object-fit:fill}
 .item.text{align-items:center;justify-content:center;padding:4% 6%;box-sizing:border-box;font-family:system-ui,-apple-system,"Helvetica Neue",sans-serif;font-weight:700;line-height:1.15;white-space:pre-wrap}
-#dim{position:absolute;inset:0;background:#000;pointer-events:none}
-#grid{position:absolute;inset:0;pointer-events:none}
-#masks{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#masks{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:100}
 #hint{position:fixed;inset:auto 0 30% 0;margin:auto;width:max-content;max-width:90%;padding:18px 26px;border-radius:12px;background:#FFB020;color:#1C1D20;font:700 22px system-ui,sans-serif;text-align:center;cursor:pointer}
 #hint small{display:block;font-weight:500;font-size:15px;margin-top:6px}
 body.preview #hint{display:none}
 </style>
 </head>
 <body>
-<div id="stage"><div id="warp"><div id="content"></div><div id="dim"></div><svg id="grid"></svg></div><svg id="masks"></svg></div>
+<div id="stage"><svg id="masks"></svg></div>
 <div id="hint">Click here to fill this screen<small>Or press any key. Do this once each time the window opens.</small></div>
-<script src="js/warp.js"></script>
-<script src="js/projector.js"></script>
+<script src="js/warp.js?v=2"></script>
+<script src="js/projector.js?v=2"></script>
 </body>
 </html>
