@@ -1,0 +1,120 @@
+/* Standby AV: Stream Dock link.
+   The "Standby AV" Stream Dock plugin runs a small server on this Mac (127.0.0.1:53700). When
+   the link is on, this page connects to it, tells it what is standing by and what is playing,
+   and does what the deck's keys ask (GO, panic, blackout…). It is off until switched on from the
+   footer, so Chromebooks and other computers never try. */
+'use strict';
+
+const Deck = (() => {
+  const PORT = 53700, KEY = 'sav-deck';
+  let on = localStorage.getItem(KEY) === '1';
+  let ws = null, connected = false, retry = null, lastSent = '', everConnected = false;
+  const btn = () => $('#deckBtn');
+
+  function label() {
+    const b = btn(); if (!b) return;
+    b.classList.toggle('on', on && connected);
+    b.innerHTML = !on ? 'Stream Dock: off'
+      : connected ? '<span class="dot ok"></span>Stream Dock connected'
+      : '<span class="dot warn"></span>Stream Dock: looking…';
+    b.title = !on ? 'Let a Stream Dock on this Mac control Standby AV'
+      : connected ? 'Click to stop listening to the Stream Dock'
+      : 'Waiting for the Standby AV plugin in VSD Craft on this Mac. Click to turn off.';
+  }
+
+  function connect() {
+    if (!on || ws) return;
+    try { ws = new WebSocket('ws://127.0.0.1:' + PORT); } catch (e) { ws = null; later(); return; }
+    ws.onopen = () => { connected = true; everConnected = true; lastSent = ''; send(); label(); };
+    ws.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch (_) { return; } handle(m); };
+    ws.onclose = () => { ws = null; if (connected) { connected = false; label(); } later(); };
+    ws.onerror = () => { };
+  }
+  function later() { clearTimeout(retry); if (on) retry = setTimeout(connect, everConnected ? 1500 : 4000); }
+
+  function set(v) {
+    on = v; localStorage.setItem(KEY, v ? '1' : '0');
+    if (v) connect(); else { clearTimeout(retry); if (ws) { const w = ws; ws = null; connected = false; w.onclose = null; w.close(); } }
+    label();
+    if (v) toast('Looking for the Standby AV plugin on this Mac. If Chrome asks to reach devices on your network, click Allow.', 6000);
+  }
+
+  /* ---------- what the deck shows ---------- */
+
+  const numbered = show => [...Model.walk(show.cues)].map(([c]) => c).filter(c => c.num);
+  function state() {
+    const show = Engine.show;
+    const base = { type: 'state', focused: document.hasFocus(), activated: !!navigator.userActivation?.hasBeenActive };
+    if (!show || $('#app').hidden) return Object.assign(base, { show: null });
+    const sb = Engine.standby && Model.find(show, Engine.standby);
+    const playing = Engine.playing().map(r => {
+      const t = Engine.timing(r);
+      return { num: r.cue.num || '', name: Model.title(r.cue, show),
+        left: t.total != null ? Math.max(0, Math.ceil(t.total - t.elapsed)) : null, loop: !!t.loop, delay: r.state === 'delay' };
+    });
+    const running = [...new Set(Engine.runs.filter(r => r.alive).map(r => r.cue.num).filter(Boolean))];
+    return Object.assign(base, {
+      show: show.name,
+      standby: sb ? { num: sb.num || '', name: Model.title(sb, show) } : null,
+      playing, running,
+      cues: numbered(show).map(c => [c.num, Model.title(c, show)]),
+      blackout: Projection.blackout, rehearsal: Engine.rehearsal
+    });
+  }
+  function send() {
+    if (!connected || !ws) return;
+    const s = JSON.stringify(state());
+    if (s === lastSent) return;
+    lastSent = s;
+    try { ws.send(s); } catch (e) { }
+  }
+  setInterval(send, 200);
+  addEventListener('focus', send); addEventListener('blur', send);
+
+  /* ---------- what the keys do ---------- */
+
+  function byNum(n) {
+    const show = Engine.show; if (!show || n == null) return null;
+    n = String(n).trim().toLowerCase();
+    return numbered(show).find(c => String(c.num).trim().toLowerCase() === n) || null;
+  }
+  function topOf(id) { const show = Engine.show; let c = Model.find(show, id), p; while ((p = Model.parentOf(show, c.id))) c = p; return c; }
+
+  function handle(m) {
+    const show = Engine.show;
+    if (!show || $('#app').hidden || m.type !== 'cmd') return;
+    const ui = sel => $(sel)?.click();
+    switch (m.cmd) {
+      case 'go': ui('#go'); break;
+      case 'fadeAll': Engine.fadeAll(); break;
+      case 'panic': Engine.panic(); break;
+      case 'stopAll': Engine.stopAll(true); break;
+      case 'blackout': if (m.on == null || !!m.on !== Projection.blackout) ui('#boBtn'); break;
+      case 'rehearsal': if (m.on == null || !!m.on !== Engine.rehearsal) ui('#rehBtn'); break;
+      case 'prev': case 'next': {
+        const i = show.cues.findIndex(c => c.id === Engine.standby);
+        const j = clamp((i < 0 ? show.cues.length : i) + (m.cmd === 'next' ? 1 : -1), 0, show.cues.length - 1);
+        Engine.standby = show.cues[j]?.id || null; break;
+      }
+      case 'top': Engine.standby = show.cues[0]?.id || null; break;
+      case 'standby': { const c = byNum(m.num); if (c) Engine.standby = topOf(c.id).id; else toast('No cue numbered ' + m.num); break; }
+      case 'play': case 'toggle': case 'stop': {
+        const c = byNum(m.num); if (!c) { toast('No cue numbered ' + m.num); break; }
+        const runs = Engine.runs.filter(r => r.alive && r.cue.id === c.id);
+        if (m.cmd === 'stop' || (m.cmd === 'toggle' && runs.length)) runs.forEach(r => Engine.stop(r));
+        else Engine.playOnly(c.id);
+        break;
+      }
+    }
+    setTimeout(send, 30);
+  }
+
+  function init() {
+    const b = btn(); if (!b) return;
+    b.onclick = () => set(!on);
+    label();
+    if (on) connect();
+  }
+  init();
+  return { get on() { return on; }, get connected() { return connected; }, set };
+})();

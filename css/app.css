@@ -110,6 +110,7 @@ header.bar{display:flex;align-items:center;gap:8px;padding:8px 12px;background:v
 
 footer.status{display:flex;align-items:center;gap:14px;padding:6px 12px;background:var(--panel);border-top:1px solid var(--line);font-size:12.5px;color:var(--dim);flex-wrap:wrap}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--green);display:inline-block;margin-right:6px}
+footer.status button.deck .dot{margin-right:0}
 .dot.warn{background:var(--go)}.dot.bad{background:var(--red)}
 .meter{display:inline-flex;align-items:center;gap:6px}
 .meter i{width:70px;height:6px;background:#3A3C42;border-radius:3px;overflow:hidden;display:inline-block}
@@ -149,3 +150,6 @@ dialog.small{max-width:560px}
 #toast.on{opacity:1}
 @media (prefers-reduced-motion:reduce){#toast{transition:none}}
 @media(max-width:860px){.main{grid-template-columns:minmax(0,1fr) 300px}.lhead,.row{grid-template-columns:18px 5px 38px 20px minmax(0,1fr) 0 60px 0}.row .d,.row .then,.lhead .d,.lhead .then{visibility:hidden}.map{grid-template-columns:minmax(0,1fr)}#start{grid-template-columns:minmax(0,1fr)}}
+
+footer.status button.deck{background:none;border:1px solid var(--line);color:var(--dim);font:inherit;padding:2px 9px;border-radius:999px;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+footer.status button.deck.on{color:var(--ink)}
