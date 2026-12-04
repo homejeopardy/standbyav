@@ -179,5 +179,5 @@ const GH = (() => {
     return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : new Date(s.at).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
   }
 
-  return { openDialog, save, open, lastSaved, get ready() { return ready(); } };
+  return { openDialog, save, open, lastSaved, savedAt: id => stamps()[id]?.at || 0, get ready() { return ready(); } };
 })();

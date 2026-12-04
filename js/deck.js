@@ -18,7 +18,8 @@ const Deck = (() => {
       try { st = await navigator.permissions.query({ name }); break; } catch (e) { }
     }
     const was = blocked;
-    blocked = !!st && st.state === 'denied' && !connected;
+    const local = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);   // never gated
+    blocked = !local && !!st && st.state === 'denied' && !connected;
     if (st) st.onchange = () => { checkBlocked(); if (st.state === 'granted') { clearTimeout(retry); connect(); } };
     if (blocked !== was) label();
     return blocked;
@@ -40,7 +41,7 @@ const Deck = (() => {
   function connect() {
     if (!on || ws) return;
     try { ws = new WebSocket('ws://127.0.0.1:' + PORT); } catch (e) { ws = null; later(); return; }
-    ws.onopen = () => { connected = true; everConnected = true; lastSent = ''; send(); label(); };
+    ws.onopen = () => { connected = true; everConnected = true; blocked = false; lastSent = ''; send(); label(); };
     ws.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch (_) { return; } handle(m); };
     ws.onclose = () => { ws = null; if (connected) { connected = false; label(); } checkBlocked(); later(); };
     ws.onerror = () => { };
@@ -56,12 +57,28 @@ const Deck = (() => {
 
   /* ---------- what the deck shows ---------- */
 
+  let saving = false, saveError = false;
+  async function saveToGitHub() {
+    if (!GH.ready) { GH.openDialog(); toast('Set up GitHub first (one time), then press Save on the deck again.', 6000); return; }
+    if (saving) return;
+    saving = true; saveError = false; send();
+    try {
+      const tooBig = await GH.save(Engine.show, msg => $('#saveStatus').textContent = msg);
+      toast('Saved to GitHub' + (tooBig.length ? ' (too big to upload: ' + tooBig.join(', ') + ')' : ''), 4000);
+      UI.saveNow();
+    } catch (e) { saveError = true; toast('Couldn’t save to GitHub: ' + e.message, 6000); }
+    saving = false; send();
+  }
   const numbered = show => [...Model.walk(show.cues)].map(([c]) => c).filter(c => c.num);
   function state() {
     const show = Engine.show;
     const base = { type: 'state', focused: document.hasFocus(), activated: !!navigator.userActivation?.hasBeenActive };
     if (!show || $('#app').hidden) return Object.assign(base, { show: null });
     const sb = Engine.standby && Model.find(show, Engine.standby);
+    const i = show.cues.findIndex(c => c.id === Engine.standby);
+    const nx = i >= 0 ? show.cues[i + 1] : null;
+    const ck = Clock.view();
+    const ghAt = GH.savedAt(show.id);
     const playing = Engine.playing().map(r => {
       const t = Engine.timing(r);
       return { num: r.cue.num || '', name: Model.title(r.cue, show),
@@ -73,7 +90,13 @@ const Deck = (() => {
       standby: sb ? { num: sb.num || '', name: Model.title(sb, show) } : null,
       playing, running,
       cues: numbered(show).map(c => [c.num, Model.title(c, show)]),
-      blackout: Projection.blackout, rehearsal: Engine.rehearsal
+      blackout: Projection.blackout, rehearsal: Engine.rehearsal,
+      mode: UI.mode,
+      upnext: nx ? { num: nx.num || '', name: Model.title(nx, show) } : null,
+      mainsDB: Math.round(Sound.prefs.mainsDB ?? 0),
+      autoIn: Engine.autoIn == null ? null : Math.ceil(Engine.autoIn),
+      clock: { started: ck.started, ended: ck.ended, total: ck.total, section: ck.section, name: ck.name, brk: ck.brk, left: ck.left, next: ck.next, sections: ck.sections.length },
+      save: saving ? 'saving' : !GH.ready ? 'nogh' : saveError ? 'error' : ghAt >= (show.modified || 0) ? 'saved' : 'unsaved'
     });
   }
   function send() {
@@ -102,7 +125,14 @@ const Deck = (() => {
     switch (m.cmd) {
       case 'go': ui('#go'); break;
       case 'fadeAll': Engine.fadeAll(); break;
-      case 'panic': Engine.panic(); break;
+      case 'panic': Engine.panic(true); break;   // the deck's panic always fades, never cuts
+      case 'mode': UI.setMode(m.mode === 'run' ? 'run' : 'edit'); break;
+      case 'vol': { const db = clamp(Math.round((Sound.prefs.mainsDB ?? 0) + (m.delta || 0)), -60, 6); Sound.setMaster('mains', db); toast('Mains ' + (db > 0 ? '+' : '') + db + ' dB', 1200); break; }
+      case 'addSound': UI.addEmpty('sound'); break;
+      case 'addPicture': UI.addEmpty('picture'); break;
+      case 'save': saveToGitHub(); break;
+      case 'clockNext': Clock.next(); break;
+      case 'clockReset': Clock.reset(); toast('Show clock reset', 2000); break;
       case 'stopAll': Engine.stopAll(true); break;
       case 'blackout': if (m.on == null || !!m.on !== Projection.blackout) ui('#boBtn'); break;
       case 'rehearsal': if (m.on == null || !!m.on !== Engine.rehearsal) ui('#rehBtn'); break;
@@ -135,5 +165,6 @@ const Deck = (() => {
     if (on) connect();
   }
   init();
+  UI.onMode(() => setTimeout(send, 0));
   return { get on() { return on; }, get connected() { return connected; }, set };
 })();

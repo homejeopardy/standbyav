@@ -57,7 +57,9 @@ const UI = (() => {
     undo = []; redo = []; sel = null;
     $('#start').hidden = true; $('#app').hidden = false;
     $('#showName').value = show.name;
+    mode = 'edit';
     Engine.load(show);
+    Clock.load();
     await checkMissing();
     render();
     Store.persist();
@@ -135,6 +137,17 @@ const UI = (() => {
     insertCue(c);
     setMode('edit');
     changed();
+  }
+  /** A sound or picture cue with no file yet (the deck can't open Chrome's file chooser). */
+  function addEmpty(kind) {
+    snapshot();
+    const c = Model.newCue(kind === 'sound' ? 'sound' : 'video');
+    if (c.kind === 'video') { c.visual = Model.newVisual('media'); ensureSurface(); }
+    insertCue(c);
+    setMode('edit');
+    changed();
+    toast(`New ${kind === 'sound' ? 'sound' : 'picture'} cue ${c.num || ''}: drop a file on it, or click “Choose file”.`, 5000);
+    return c;
   }
   /** The nearest sound or video cue above the selection (a fade usually fades that). */
   function prevMedia() {
@@ -310,9 +323,57 @@ const UI = (() => {
   function renderSide() {
     const body = $('#sideBody');
     const c = mode === 'edit' && sel && Model.find(show, sel);
-    body.innerHTML = (c ? Inspector.html(c) : '') + '<div class="h">PLAYING</div><div id="playList"></div>';
+    body.innerHTML = (c ? Inspector.html(c) : '') + '<div class="h">PLAYING</div><div id="playList"></div>'
+      + '<div class="h clockh">SHOW CLOCK <button data-clock="edit" title="Name and order the sections">Sections…</button></div><div id="clockBox"></div>';
     if (c) Inspector.wire(body.querySelector('.insp'), c);
-    renderPlaying();
+    renderPlaying(); renderClock();
+  }
+
+  /* ---------- show clock ---------- */
+  let clockSig = '';
+  function renderClock() {
+    const box = $('#clockBox'); if (!box || !show) return;
+    const v = Clock.view();
+    const sig = JSON.stringify([v.sections.map(x => [x.name, x.state, x.secs, x.brk]), v.total, v.section, v.ended, v.left]);
+    if (sig === clockSig && box.childElementCount) return;
+    clockSig = sig;
+    const rows = v.sections.map((x, i) => `<div class="cs ${x.state}"><span class="ci">${x.state === 'now' ? '▶' : i + 1}</span><span class="cn">${esc(x.name)}${x.brk ? ' <small>break</small>' : ''}</span><span class="ct">${x.secs != null ? hms(x.secs) : '–'}</span></div>`).join('');
+    const big = v.started ? `<div class="cbig"><div><small>TOTAL</small><b>${hms(v.total)}</b></div><div><small>${esc(v.ended ? 'ENDED' : v.name.toUpperCase())}</small><b>${v.ended ? '–' : hms(v.section)}</b></div>${v.brk ? `<div class="${v.left < 60 ? 'late' : ''}"><small>BACK IN</small><b>${hms(v.left)}</b></div>` : ''}</div>` : '';
+    const nextLabel = v.ended ? '' : !v.started ? 'Start ' + esc(v.sections[0]?.name || 'the clock') : v.next ? 'Start ' + esc(v.next) : 'End the show';
+    box.innerHTML = big + (v.sections.length ? rows : '<p class="muted">No sections. Click Sections… to add some.</p>')
+      + `<div class="cbtns">${nextLabel && v.sections.length ? `<button data-clock="next">${nextLabel} ▸</button>` : ''}${v.started ? '<button data-clock="reset">Reset</button>' : ''}</div>`;
+  }
+  Clock.onChange(() => { clockSig = ''; renderClock(); });
+  $('#sideBody').addEventListener('click', async e => {
+    const b = e.target.closest('[data-clock]'); if (!b) return;
+    const a = b.dataset.clock;
+    if (a === 'next') Clock.next();
+    if (a === 'reset' && await confirmBox('Reset the show clock to zero?')) Clock.reset();
+    if (a === 'edit') openClockDlg();
+  });
+  function openClockDlg() {
+    const dlg = $('#clockDlg'), body = $('#clockBody');
+    const list = show.settings.clock.sections;
+    const draw = () => {
+      body.innerHTML = list.map((x, i) => `<div class="csr" data-i="${i}">
+          <input data-f="name" value="${esc(x.name)}" aria-label="Section name">
+          <label><input type="checkbox" data-f="brk" ${x.brk ? 'checked' : ''}> break</label>
+          ${x.brk ? `<input type="number" data-f="length" min="0" step="1" value="${x.length || 0}" aria-label="Break length in minutes"><span class="muted">min</span>` : '<span></span><span></span>'}
+          <button data-m="-1" title="Move up" ${i ? '' : 'disabled'}>↑</button><button data-m="1" title="Move down" ${i < list.length - 1 ? '' : 'disabled'}>↓</button><button data-x title="Remove">✕</button>
+        </div>`).join('') + '<p><button data-add>+ Add section</button></p><p class="muted">A break counts down its length on the deck and here. To start a section from a cue, pick it under “Starts clock section” in that cue’s options.</p>';
+    };
+    body.oninput = e => { const r = e.target.closest('.csr'); if (!r) return; const x = list[+r.dataset.i], f = e.target.dataset.f; if (f === 'name') x.name = e.target.value || 'Section'; if (f === 'length') x.length = Math.max(0, parseFloat(e.target.value) || 0); changed(false); clockSig = ''; renderClock(); };
+    body.onchange = e => { if (e.target.dataset.f === 'brk') { const x = list[+e.target.closest('.csr').dataset.i]; x.brk = e.target.checked; if (x.brk && !x.length) x.length = 15; changed(false); draw(); clockSig = ''; renderClock(); } };
+    body.onclick = e => {
+      const r = e.target.closest('.csr');
+      if (e.target.closest('[data-add]')) { snapshot(); list.push({ id: uid(), name: 'Section ' + (list.length + 1), brk: false, length: 0 }); }
+      else if (r && e.target.closest('[data-m]')) { snapshot(); const i = +r.dataset.i, j = i + +e.target.dataset.m; [list[i], list[j]] = [list[j], list[i]]; }
+      else if (r && e.target.closest('[data-x]')) { snapshot(); const [gone] = list.splice(+r.dataset.i, 1); for (const [c] of Model.walk(show.cues)) if (c.clock === gone.id) c.clock = null; }
+      else return;
+      changed(false); draw(); clockSig = ''; renderClock();
+    };
+    draw();
+    dlg.showModal();
   }
 
   function renderPlaying() {
@@ -345,6 +406,7 @@ const UI = (() => {
       $('#mtrM').style.width = clamp((m.mains + 60) / 60 * 100, 0, 100) + '%';
       $('#mtrN').style.width = clamp((m.mons + 60) / 60 * 100, 0, 100) + '%';
       $('#clock').textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+      renderClock();
     }
     requestAnimationFrame(frame);
   }
@@ -379,7 +441,8 @@ const UI = (() => {
   Sound.onChange(renderStatus);
   Projection.onChange(() => { if (show) renderStandby(); });
 
-  function setMode(m) { mode = m; if (m === 'edit' && !sel) sel = Engine.standby; render(); }
+  function setMode(m) { mode = m; if (m === 'edit' && !sel) sel = Engine.standby; render(); modeListeners.forEach(f => f(m)); }
+  const modeListeners = new Set();
   $('#runMode').onclick = () => setMode('run');
   $('#editMode').onclick = () => setMode('edit');
   $('#homeBtn').onclick = home;
@@ -515,7 +578,8 @@ const UI = (() => {
   home();
 
   return {
-    get show() { return show; }, get sel() { return sel; },
+    get show() { return show; }, get sel() { return sel; }, get mode() { return mode; }, setMode, addEmpty,
+    onMode: f => modeListeners.add(f),
     changed, snapshot, render, openShow, home, saveNow, confirmBox, isMissing, checkMissing,
     chooseFile(id) { pendingFileFor = id; const c = Model.find(show, id); pickFiles(c.kind === 'sound' ? 'audio/*,video/*' : 'video/*,image/*'); },
     deleteCue, duplicate, nudge, outOfGroup
@@ -548,6 +612,7 @@ const Inspector = (() => {
     h += f('Number', txt(c, 'num')) + f('Name', txt(c, 'name', Model.title(c, show)));
     h += f('Delay', num(c, 'delay', { min: 0, unit: 's' }));
     if (top) h += f('Then', sel(c, 'after', [['go', 'Wait for GO'], ['auto', 'Start next after…'], ['follow', 'Start next when done']]) + (c.after === 'auto' ? num(c, 'autoTime', { min: 0, unit: 's' }) : ''));
+    if (top && show.settings.clock?.sections.length) h += f('Starts clock section', sel(c, 'clock', [['', '—'], ...show.settings.clock.sections.map(x => [x.id, x.name])]));
     h += f('Colour', `<input type="color" data-k="color" data-t="str" value="${esc(c.color || Model.colors[c.kind])}">${c.color ? '<button data-act="nocolor">Default</button>' : ''}`);
     h += f('Notes', `<textarea data-k="notes" data-t="str" placeholder="Shown large next to GO when this cue is standing by">${esc(c.notes)}</textarea>`, 'wide');
 
@@ -641,6 +706,7 @@ const Inspector = (() => {
       }
       if (k === 'visual.surface' && v === '') v = null;
       if (k === 'fade.target' && v === '') v = null;
+      if (k === 'clock' && v === '') v = null;
       if (k.endsWith('plays')) v = Math.max(0, Math.round(v));
       set(c, k, v);
       if (el.dataset.fmt) el.nextElementSibling.textContent = fmtVal(v, el.dataset.fmt);

@@ -120,6 +120,7 @@ const Model = {
       for (const k of ['delay', 'autoTime']) if (c[k] == null) c[k] = 0;
       if (!c.after) c.after = 'go';
     }
+    if (!show.settings.clock) show.settings.clock = Clock.defaults();
     return show;
   }
 };
@@ -178,6 +179,7 @@ const Engine = (() => {
     const c = r.cue;
     r.state = 'run';
     r.t0 = now();
+    if (r.top && c.clock) Clock.startSection(c.clock);
     if (r.top && !rehearsal) {
       const nx = nextTop(c.id);
       if (c.after === 'auto' && nx) follows.push({ at: r.t0 + (c.autoTime || 0) * 1000, expect: nx });
@@ -359,9 +361,10 @@ const Engine = (() => {
   }
 
   let lastPanic = 0;
-  function panic() {
+  /** Quick fade of everything. Twice within 1.5 s stops instantly, unless soft (the deck's key). */
+  function panic(soft) {
     follows = [];
-    const hard = now() - lastPanic < 1500;
+    const hard = !soft && now() - lastPanic < 1500;
     lastPanic = now();
     if (hard) { stopAll(true); return; }
     const t = show?.settings.panicTime ?? 0.5;
@@ -436,6 +439,8 @@ const Engine = (() => {
 
   return {
     load, go, playOnly, stop, fadeAll, panic, stopAll, timing, prepareUpcoming,
+    /** Seconds until the cue standing by starts by itself (an auto-follow), or null. */
+    get autoIn() { const f = follows.find(x => x.expect === standby); return f ? Math.max(0, (f.at - now()) / 1000) : null; },
     get show() { return show; },
     get standby() { return standby; },
     set standby(id) { standby = id; prepareUpcoming(); emit(); },
