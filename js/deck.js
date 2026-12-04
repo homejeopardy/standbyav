@@ -8,17 +8,32 @@
 const Deck = (() => {
   const PORT = 53700, KEY = 'sav-deck';
   let on = localStorage.getItem(KEY) === '1';
-  let ws = null, connected = false, retry = null, lastSent = '', everConnected = false;
+  let ws = null, connected = false, retry = null, lastSent = '', everConnected = false, blocked = false;
   const btn = () => $('#deckBtn');
+  const BLOCKED = 'Chrome is blocking this site from reaching apps on this Mac. Click the icon at the left of the address bar, turn on “Local network access” (or “Apps on device”), then reload.';
+  /* Chrome asks once before a website may talk to an app on the same computer. */
+  async function checkBlocked() {
+    let st = null;
+    for (const name of ['loopback-network', 'local-network-access']) {
+      try { st = await navigator.permissions.query({ name }); break; } catch (e) { }
+    }
+    const was = blocked;
+    blocked = !!st && st.state === 'denied' && !connected;
+    if (st) st.onchange = () => { checkBlocked(); if (st.state === 'granted') { clearTimeout(retry); connect(); } };
+    if (blocked !== was) label();
+    return blocked;
+  }
 
   function label() {
     const b = btn(); if (!b) return;
     b.classList.toggle('on', on && connected);
     b.innerHTML = !on ? 'Stream Dock: off'
       : connected ? '<span class="dot ok"></span>Stream Dock connected'
+      : blocked ? '<span class="dot bad"></span>Stream Dock: blocked by Chrome'
       : '<span class="dot warn"></span>Stream Dock: looking…';
     b.title = !on ? 'Let a Stream Dock on this Mac control Standby AV'
       : connected ? 'Click to stop listening to the Stream Dock'
+      : blocked ? BLOCKED
       : 'Waiting for the Standby AV plugin in VSD Craft on this Mac. Click to turn off.';
   }
 
@@ -27,7 +42,7 @@ const Deck = (() => {
     try { ws = new WebSocket('ws://127.0.0.1:' + PORT); } catch (e) { ws = null; later(); return; }
     ws.onopen = () => { connected = true; everConnected = true; lastSent = ''; send(); label(); };
     ws.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch (_) { return; } handle(m); };
-    ws.onclose = () => { ws = null; if (connected) { connected = false; label(); } later(); };
+    ws.onclose = () => { ws = null; if (connected) { connected = false; label(); } checkBlocked(); later(); };
     ws.onerror = () => { };
   }
   function later() { clearTimeout(retry); if (on) retry = setTimeout(connect, everConnected ? 1500 : 4000); }
@@ -36,7 +51,7 @@ const Deck = (() => {
     on = v; localStorage.setItem(KEY, v ? '1' : '0');
     if (v) connect(); else { clearTimeout(retry); if (ws) { const w = ws; ws = null; connected = false; w.onclose = null; w.close(); } }
     label();
-    if (v) toast('Looking for the Standby AV plugin on this Mac. If Chrome asks to reach devices on your network, click Allow.', 6000);
+    if (v) checkBlocked().then(b => toast(b ? BLOCKED : 'Looking for the Standby AV plugin on this Mac. If Chrome asks to reach apps or devices on your network, click Allow.', 8000));
   }
 
   /* ---------- what the deck shows ---------- */
@@ -111,7 +126,11 @@ const Deck = (() => {
 
   function init() {
     const b = btn(); if (!b) return;
-    b.onclick = () => set(!on);
+    let warned = 0;
+    b.onclick = () => {
+      if (on && blocked && now() - warned > 9000) { warned = now(); toast(BLOCKED + ' (Click again to turn the Stream Dock link off.)', 9000); return; }
+      set(!on);
+    };
     label();
     if (on) connect();
   }
