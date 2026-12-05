@@ -402,6 +402,30 @@ const Engine = (() => {
   /** P: pause everything, or carry on if everything is paused. */
   function togglePause() { if (anyRunning()) pauseAll(); else resumeAll(); }
 
+  /** Jumps a playing sound or movie to t seconds after it started (dragging in Active cues). */
+  function seek(r, t) {
+    if (!r.alive || r.state !== 'run') return false;
+    const c = r.cue;
+    t = Math.max(0, t);
+    if (c.kind === 'sound' && r.snd?.el) {
+      const s = c.sound, rate = s.rate || 1, len = (s.end ?? s.duration ?? Infinity) - (s.start || 0);
+      let into = t * rate, k = 0;
+      if (isFinite(len) && len > 0 && s.plays !== 1) { k = Math.floor(into / len); into -= k * len; }
+      if (isFinite(len)) into = Math.min(into, len - 0.05);
+      r.playIndex = k; r.loops = 0; r.endFading = false;
+      r.snd.el.currentTime = (s.start || 0) + into;
+      r.t0 = (r.paused ? r.pausedAt : now()) - t * 1000;
+      return true;
+    }
+    if (c.kind === 'video' && r.vis && c.visual.isMovie) {
+      const base = r.paused ? r.pausedAt : now();
+      r.vis.mediaT0 = base - t * 1000; r.t0 = base - t * 1000; r.vis.endFading = false; r.vis.wraps = moviePos(r).k;
+      if (r.snd?.el) r.snd.el.currentTime = moviePos(r).pos;
+      return true;
+    }
+    return false;
+  }
+
   /* ---------- triggers (hotkey, MIDI, time of day) ---------- */
   async function trigger(id) {
     const c = show && Model.find(show, id); if (!c) return;
@@ -754,7 +778,7 @@ const Engine = (() => {
 
   return {
     load, go, playOnly, stop, fadeAll, panic, stopAll, timing, prepareUpcoming,
-    pauseRun, resumeRun, pauseAll, resumeAll, togglePause, trigger, devamp, setList,
+    pauseRun, resumeRun, pauseAll, resumeAll, togglePause, trigger, devamp, setList, seek,
     get anyPaused() { return runs.some(r => r.alive && r.paused); },
     /** Load to time: seconds into the standby cue that the next GO starts from. */
     get loadAt() { return loadAt; }, set loadAt(v) { loadAt = Math.max(0, +v || 0); emit(); },

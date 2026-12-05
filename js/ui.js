@@ -5,7 +5,10 @@
 const UI = (() => {
   let show = null;
   let mode = 'run';
-  let sel = null;                 // selected cue id (edit mode)
+  let sel = null;                 // selected cue id (edit mode): the one the settings show
+  let selSet = new Set();         // every selected cue (shift- and ⌘-click); always includes sel
+  let openGroups = new Set();     // groups shown open in the list (groups start collapsed)
+  let clip = null;                // copied cues (JSON)
   let missing = new Set();        // media ids this browser doesn't have
   let undo = [], redo = [];
   let saveTimer = null, savedAt = 0;
@@ -54,7 +57,7 @@ const UI = (() => {
   async function openShow(s) {
     if (!s) return;
     show = Model.migrate(s);
-    undo = []; redo = []; sel = null;
+    undo = []; redo = []; sel = null; selSet = new Set(); openGroups = new Set();
     $('#start').hidden = true; $('#app').hidden = false;
     $('#showName').value = show.name;
     mode = 'edit';
@@ -106,7 +109,8 @@ const UI = (() => {
   function nextNum(list) {
     let m = 0;
     for (const c of list) { const n = parseFloat(c.num); if (isFinite(n) && n > m) m = n; }
-    return String(Math.floor(m) + 1);
+    const step = show?.settings.defaults?.numStep || 1;
+    return String((Math.floor(m / step) + 1) * step);
   }
   /** Where a new cue goes: after the selected cue, else at the end. */
   function insertCue(c) {
@@ -116,6 +120,10 @@ const UI = (() => {
       list = Model.listOf(show, sel); at = list.findIndex(x => x.id === sel) + 1;
     }
     if (list === show.cues && !c.num) c.num = nextNum(show.lists.flatMap(l => l.cues));
+    // the show's defaults for new cues (Settings)
+    const d = show.settings.defaults;
+    if (d && c.kind === 'sound') Object.assign(c.sound, { db: d.soundDb, fadeIn: d.soundFadeIn, fadeOut: d.soundFadeOut });
+    if (d && c.kind === 'video') Object.assign(c.visual, { fadeIn: d.picFadeIn, fadeOut: d.picFadeOut });
     list.splice(at, 0, c);
     sel = c.id;
     return c;
@@ -252,6 +260,46 @@ const UI = (() => {
     return '';
   }
   const monOnly = c => (c.kind === 'sound' && c.sound.route === 'mons') || (c.kind === 'video' && c.visual.isMovie && c.visual.playSound && c.visual.route === 'mons');
+  /* ---------- what the list shows ---------- */
+  /** Cues in list order, skipping the insides of collapsed groups. Yields [cue, parent, depth]. */
+  function* visible(list, parent = null, depth = 0) {
+    for (const c of list) { yield [c, parent, depth]; if (c.children && openGroups.has(c.id)) yield* visible(c.children, c, depth + 1); }
+  }
+  const visibleIds = () => [...visible(show.cues)].map(([c]) => c.id);
+  /** Keeps the selection sensible: sel is always selected, its groups are open, gone cues drop out. */
+  function syncSel() {
+    if (sel && !Model.find(show, sel)) sel = null;
+    for (const id of [...selSet]) if (!Model.find(show, id) || Model.listIndexOf(show, id) !== show._li) selSet.delete(id);
+    if (!sel) selSet.clear();
+    else if (!selSet.has(sel)) selSet = new Set([sel]);
+    if (sel) for (let p = Model.parentOf(show, sel); p; p = Model.parentOf(show, p.id)) openGroups.add(p.id);
+  }
+  /** Why a cue can't do its job, or '' if it's fine (the ⚠ in the status column). */
+  function brokenWhy(c) {
+    if (isMissing(c)) return fileOf(c) ? 'Its file isn’t in this browser' : 'No file chosen';
+    if ((c.kind === 'fade' && !c.fade.target) || (Model.control.includes(c.kind) && !c.ctl.target)) return 'No target cue';
+    const t = c.fade?.target || c.ctl?.target;
+    if (t && !Model.find(show, t)) return 'Its target cue was deleted';
+    return '';
+  }
+  const brokenCount = () => [...Model.all(show)].filter(([c]) => brokenWhy(c)).length;
+  /** Columns: which are hidden is kept in this browser. */
+  const COLS = [['tg', 'Target'], ['d', 'Pre-wait'], ['len', 'Action'], ['then', 'Post-wait'], ['cn', 'Continue']];
+  const hiddenCols = new Set(JSON.parse(localStorage.getItem('sav-cols') || '[]'));
+  function setCol(k, on) { if (on) hiddenCols.delete(k); else hiddenCols.add(k); localStorage.setItem('sav-cols', JSON.stringify([...hiddenCols])); renderList(); }
+  function toggleGroup(id, open) {
+    const g = Model.find(show, id); if (!g || g.kind !== 'group') return;
+    open = open ?? !openGroups.has(id);
+    if (open) openGroups.add(id);
+    else {
+      openGroups.delete(id);
+      // the selection moves out of a group that closes over it
+      for (const x of [...selSet]) if ([...Model.walk(g.children)].some(([y]) => y.id === x)) selSet.delete(x);
+      if (sel && [...Model.walk(g.children)].some(([y]) => y.id === sel)) { sel = id; selSet.add(id); }
+    }
+    render();
+  }
+
   /** The Target column: the cue a fade or transport cue acts on, or the file a cue plays. */
   function targetText(c) {
     const id = c.fade?.target || c.ctl?.target;
@@ -269,16 +317,21 @@ const UI = (() => {
     const running = new Set(Engine.runs.filter(r => r.alive).map(r => r.cue.id));
     const tabs = show.lists.length > 1 || mode === 'edit'
       ? `<div class="ltabs" role="tablist">${show.lists.map((l, i) => `<button role="tab" data-list="${i}" class="${i === show._li ? 'on' : ''}" title="${i === show._li && mode === 'edit' ? 'Double-click to rename' : 'Show this cue list'}">${esc(l.name)}${Engine.runs.some(r => r.alive && Model.listIndexOf(show, r.cue.id) === i) ? ' <i class="dot ok"></i>' : ''}</button>`).join('')}${mode === 'edit' ? `<button data-list="new" title="Add a cue list">+</button>${show.lists.length > 1 ? '<button data-list="del" class="ldel" title="Delete this cue list">Delete list</button>' : ''}` : ''}</div>` : '';
-    let html = tabs + '<div class="lhead"><span></span><span></span><span>Number</span><span>Q</span><span>Name</span><span class="tg">Target</span><span class="d">Pre-wait</span><span class="len">Action</span><span class="then">Post-wait</span><span class="cn" title="Continue"></span></div>';
+    let html = tabs + '<div class="lhead"><span></span><span></span><span></span><span>Number</span><span></span><span>Name</span><span class="tg">Target</span><span class="d">Pre-wait</span><span class="len">Action</span><span class="then">Post-wait</span><span class="cn" title="Continue"></span></div>';
     if (!show.cues.length) html += `<div class="empty"><b>No cues yet.</b><br>Drop sound, video or picture files here, or click a cue type in the toolbar.</div>`;
-    for (const [c, parent] of Model.walk(show.cues)) {
+    syncSel();
+    listEl.className = 'list ' + [...hiddenCols].map(k => 'hide-' + k).join(' ');
+    for (const [c, parent, depth] of visible(show.cues)) {
       const isTop = !parent;
-      const cls = ['row', c.armed === false ? 'disarmed' : '', Engine.runs.some(r => r.alive && r.paused && r.cue.id === c.id) ? 'paused' : '', isTop ? '' : 'child', c.id === Engine.standby ? 'standby' : '', mode === 'edit' && c.id === sel ? 'sel' : '', running.has(c.id) ? 'running' : ''].join(' ');
+      const paused = Engine.runs.some(r => r.alive && r.paused && r.cue.id === c.id), broken = brokenWhy(c);
+      const cls = ['row', c.armed === false ? 'disarmed' : '', paused ? 'paused' : '', isTop ? '' : 'child', c.id === Engine.standby ? 'standby' : '', mode === 'edit' && selSet.has(c.id) ? 'sel' : '', running.has(c.id) ? 'running' : '', c.color ? 'tinted' : ''].join(' ');
       const col = c.color || Model.colors[c.kind];
-      html += `<div class="${cls}" data-id="${c.id}" draggable="${mode === 'edit'}">
-        <span class="mark">${c.id === Engine.standby ? '▶' : ''}</span><span class="k" style="background:${col}"></span>
+      const st = broken ? `<span class="st bad" title="${esc(broken)}">⚠</span>` : paused ? '<span class="st" title="Paused">❙❙</span>' : running.has(c.id) ? '<span class="st run" title="Playing">▶</span>' : '<span class="st"></span>';
+      const tw = c.kind === 'group' ? `<span class="tw" data-tw title="${openGroups.has(c.id) ? 'Collapse' : 'Expand'} (← →)">${openGroups.has(c.id) ? '▾' : '▸'}</span>` : '';
+      html += `<div class="${cls}" data-id="${c.id}" draggable="${mode === 'edit'}"${c.color ? ` style="--tint:${esc(c.color)}"` : ''}>
+        <span class="mark">${c.id === Engine.standby ? '▶' : ''}</span>${st}<span class="k" style="background:${col}"></span>
         <span class="num">${esc(c.num)}</span><span class="ic" title="${Model.kinds[c.kind].label}">${Model.kinds[c.kind].icon}</span>
-        <span class="nm">${c.flag ? '<span class="flag" title="Flagged for later">⚑</span>' : ''}${esc(Model.title(c, show))}${monOnly(c) ? '<span class="tag" title="Plays only on the monitors">MONITORS</span>' : ''}${c.armed === false ? '<span class="tag off" title="Disarmed: does nothing when it fires">DISARMED</span>' : ''}${c.hotkey ? `<span class="tag key" title="Hotkey">${esc(Triggers.keyName(c.hotkey))}</span>` : ''}${c.midiIn ? '<span class="tag key" title="MIDI trigger: ' + esc(Midi.describe(c.midiIn)) + '">MIDI</span>' : ''}${c.clockAt ? `<span class="tag key" title="Starts by itself at this time of day">${esc(c.clockAt)}</span>` : ''}${isMissing(c) ? '<span class="miss">missing file</span>' : ''}</span>
+        <span class="nm" style="padding-left:${depth * 18}px">${tw}${c.kind === 'group' && !openGroups.has(c.id) && c.children.length ? '' : ''}${c.flag ? '<span class="flag" title="Flagged for later">⚑</span>' : ''}${esc(Model.title(c, show))}${monOnly(c) ? '<span class="tag" title="Plays only on the monitors">MONITORS</span>' : ''}${c.armed === false ? '<span class="tag off" title="Disarmed: does nothing when it fires">DISARMED</span>' : ''}${c.hotkey ? `<span class="tag key" title="Hotkey">${esc(Triggers.keyName(c.hotkey))}</span>` : ''}${c.midiIn ? '<span class="tag key" title="MIDI trigger: ' + esc(Midi.describe(c.midiIn)) + '">MIDI</span>' : ''}${c.clockAt ? `<span class="tag key" title="Starts by itself at this time of day">${esc(c.clockAt)}</span>` : ''}${c.kind === 'group' && !openGroups.has(c.id) ? `<span class="gcount">${c.children.length} inside</span>` : ''}${isMissing(c) ? '<span class="miss">missing file</span>' : ''}</span>
         <span class="tg">${esc(targetText(c))}</span>
         <span class="d">${c.delay > 0 ? clock(c.delay) : ''}</span><span class="len">${running.has(c.id) ? (Engine.runs.some(r => r.alive && r.paused && r.cue.id === c.id) ? 'paused' : '') : esc(lenText(c))}</span>
         <span class="then">${isTop && c.after === 'auto' ? clock(c.autoTime || 0) : ''}</span>
@@ -302,9 +355,27 @@ const UI = (() => {
     }
     const row = e.target.closest('.row'); if (!row) return;
     const id = row.dataset.id;
+    if (e.target.closest('[data-tw]')) return toggleGroup(id);
     if (mode === 'run') { const top = topOf(id); Engine.standby = top; }
-    else { sel = id; }
+    else if (e.metaKey || e.ctrlKey) {   // add to or take out of the selection
+      if (selSet.has(id) && selSet.size > 1) { selSet.delete(id); if (sel === id) sel = [...selSet].pop(); }
+      else { selSet.add(id); sel = id; }
+    } else if (e.shiftKey && sel) {      // everything between
+      const ids = visibleIds(), a = ids.indexOf(sel), b = ids.indexOf(id);
+      if (a >= 0 && b >= 0) { selSet = new Set(ids.slice(Math.min(a, b), Math.max(a, b) + 1)); sel = id; }
+    } else { sel = id; selSet = new Set([id]); }
     render();
+  });
+  // Right-click the column titles to show or hide columns
+  listEl.addEventListener('contextmenu', e => {
+    if (!e.target.closest('.lhead')) return;
+    e.preventDefault();
+    let m = $('#colMenu');
+    if (!m) { m = document.createElement('div'); m.id = 'colMenu'; m.className = 'ctxmenu'; document.body.appendChild(m); }
+    m.innerHTML = '<b>Columns</b>' + COLS.map(([k, l]) => `<label><input type="checkbox" data-col="${k}" ${hiddenCols.has(k) ? '' : 'checked'}> ${l}</label>`).join('');
+    m.style.left = e.clientX + 'px'; m.style.top = e.clientY + 'px'; m.hidden = false;
+    m.onchange = ev => setCol(ev.target.dataset.col, ev.target.checked);
+    setTimeout(() => document.addEventListener('pointerdown', function off(ev) { if (!m.contains(ev.target)) { m.hidden = true; document.removeEventListener('pointerdown', off); } }), 0);
   });
   listEl.addEventListener('dblclick', e => {
     const tab = e.target.closest('[data-list]');
@@ -318,7 +389,41 @@ const UI = (() => {
       return;
     }
   });
-  listEl.addEventListener('dblclick', e => { const row = e.target.closest('.row'); if (row && mode === 'run') { sel = row.dataset.id; setMode('edit'); } });
+  listEl.addEventListener('dblclick', e => {
+    const row = e.target.closest('.row'); if (!row) return;
+    if (mode === 'run') { sel = row.dataset.id; setMode('edit'); return; }
+    const cell = e.target.closest('.num,.nm,.d,.then'); if (!cell || e.target.closest('[data-tw]')) return;
+    editCell(Model.find(show, row.dataset.id), cell);
+  });
+  /* Edit in the list: double-click a number, name, pre-wait or post-wait. Enter keeps it, Esc doesn't. */
+  function editCell(c, cell) {
+    if (!c) return;
+    const which = cell.classList.contains('num') ? 'num' : cell.classList.contains('nm') ? 'name' : cell.classList.contains('d') ? 'delay' : 'post';
+    if (which === 'post' && Model.parentOf(show, c.id)) return toast('Only top-level cues have a post-wait.');
+    const inp = document.createElement('input');
+    inp.className = 'cellin';
+    inp.value = which === 'num' ? c.num : which === 'name' ? c.name : which === 'delay' ? (c.delay ? clock(c.delay) : '') : (c.after === 'auto' ? clock(c.autoTime || 0) : '');
+    inp.placeholder = which === 'name' ? Model.title(Object.assign({}, c, { name: '' }), show) : which === 'num' ? '' : '0:00';
+    cell.textContent = ''; cell.appendChild(inp); inp.focus(); inp.select();
+    let done = false;
+    const finish = ok => {
+      if (done) return; done = true;
+      if (!ok) return renderList();
+      const v = inp.value.trim();
+      if (which === 'num' && v && v !== c.num && [...Model.all(show)].some(([x]) => x.num === v && x.id !== c.id)) { toast('Cue ' + v + ' already exists.'); return renderList(); }
+      const t = which === 'delay' || which === 'post' ? parseTime(v) : null;
+      if ((which === 'delay' || which === 'post') && t == null) { toast('Type a time like 1:30 or 4.5'); return renderList(); }
+      snapshot();
+      if (which === 'num') c.num = v;
+      if (which === 'name') c.name = v;
+      if (which === 'delay') c.delay = t;
+      if (which === 'post') { if (v === '') c.after = 'go'; else { c.after = 'auto'; c.autoTime = t; } }
+      changed();
+    };
+    inp.onkeydown = ev => { ev.stopPropagation(); if (ev.key === 'Enter') finish(true); if (ev.key === 'Escape') finish(false); if (ev.key === 'Tab') { ev.preventDefault(); finish(true); } };
+    inp.onblur = () => finish(true);
+    inp.ondblclick = ev => ev.stopPropagation();
+  }
   const topOf = id => { let c = Model.find(show, id); for (let p = Model.parentOf(show, id); p; p = Model.parentOf(show, p.id)) c = p; return c.id; };
 
   // Reordering by dragging rows (edit mode)
@@ -359,7 +464,8 @@ const UI = (() => {
     $('#sbName').innerHTML = c ? `<span class="n">${esc(c.num)}</span>${esc(Model.title(c, show))}` : '<span class="muted">End of the cue list</span>';
     $('#go').disabled = !c;
     const n = [...Model.all(show)].length;
-    $('#cueCount').textContent = n + ' cue' + (n === 1 ? '' : 's') + (show.lists.length > 1 ? ' in ' + show.lists.length + ' lists' : '');
+    const nb = brokenCount();
+    $('#cueCount').innerHTML = n + ' cue' + (n === 1 ? '' : 's') + (show.lists.length > 1 ? ' in ' + show.lists.length + ' lists' : '') + (nb ? ` · <span class="warn">⚠ ${nb} broken</span>` : '');
     const la = Engine.loadAt;
     if (la > 0 && c) $('#sbName').insertAdjacentHTML('beforeend', `<div class="loaded">starts at ${clock(la)} <button id="unload" title="Start from the top">✕</button></div>`);
     $('#pauseBtn').innerHTML = Engine.anyPaused && !Engine.runs.some(r => r.alive && !r.paused && !r.stopping) ? 'Carry on <kbd>P</kbd>' : 'Pause all <kbd>P</kbd>';
@@ -375,8 +481,10 @@ const UI = (() => {
     const body = $('#sideBody'), ins = $('#inspector');
     const c = sel && Model.find(show, sel);
     $('.work').classList.toggle('noinsp', mode !== 'edit');
-    ins.innerHTML = mode !== 'edit' ? '' : c ? Inspector.html(c) : '<div class="iempty">Select a cue to see its settings.</div>';
-    if (c && mode === 'edit') Inspector.wire(ins.querySelector('.insp'), c);
+    syncSel();
+    const many = mode === 'edit' && selSet.size > 1;
+    ins.innerHTML = mode !== 'edit' ? '' : many ? multiHtml() : c ? Inspector.html(c) : '<div class="iempty">Select a cue to see its settings. Shift-click or ⌘-click to select several.</div>';
+    if (c && mode === 'edit' && !many) Inspector.wire(ins.querySelector('.insp'), c);
     body.innerHTML = '<div class="h">ACTIVE CUES</div><div id="playList"></div>'
       + '<div class="h clockh">SHOW CLOCK <button data-clock="edit" title="Name and order the sections">Sections…</button></div><div id="clockBox"></div>';
     renderPlaying(); renderClock();
@@ -429,10 +537,23 @@ const UI = (() => {
     dlg.showModal();
   }
 
+  /** Active cues: everything playing or waiting, groups left out (their cues are listed). */
+  const activeRuns = () => Engine.runs.filter(r => r.alive && r.cue.kind !== 'group' && !(r.cue.kind === 'fade' && r.state === 'run' && false));
+  const canSeek = r => (r.cue.kind === 'sound' || (r.cue.kind === 'video' && r.cue.visual.isMovie)) && Engine.timing(r).total > 0;
+  $('#sideBody').addEventListener('pointerdown', e => {
+    const bar = e.target.closest('.play .bar.seek'); if (!bar) return;
+    const r = Engine.runs.find(x => String(x.iid) === bar.closest('.play').dataset.iid); if (!r) return;
+    e.preventDefault(); try { bar.setPointerCapture(e.pointerId); } catch (err) { }
+    const to = ev => { const b = bar.getBoundingClientRect(), t = Engine.timing(r); if (t.total) Engine.seek(r, clamp((ev.clientX - b.left) / b.width, 0, 0.999) * t.total); };
+    to(e);
+    bar.onpointermove = to;
+    bar.onpointerup = bar.onpointercancel = () => { bar.onpointermove = null; };
+  });
   function renderPlaying() {
     const box = $('#playList'); if (!box) return;
-    const list = Engine.playing();
-    box.innerHTML = list.length ? list.map(r => `<div class="play" data-iid="${r.iid}"><span>${esc(r.cue.num)} ${esc(Model.title(r.cue, show))}${r.error ? ' <span class="warn">(' + r.error + ')</span>' : ''}</span><span class="t"></span><button data-pp title="${r.paused ? 'Carry on' : 'Pause'}">${r.paused ? '▶' : '❙❙'}</button><button data-stop title="Stop this cue">■</button><div class="bar"><i></i></div></div>`).join('')
+    const list = activeRuns();
+    box.innerHTML = list.length ? list.map(r => `<div class="play" data-iid="${r.iid}"><span class="pn"><i class="sw" style="background:${r.cue.color || Model.colors[r.cue.kind]}"></i>${esc(r.cue.num)} ${esc(Model.title(r.cue, show))}${r.error ? ' <span class="warn">(' + r.error + ')</span>' : ''}</span><button data-pp title="${r.paused ? 'Carry on' : 'Pause'}">${r.paused ? '▶' : '❙❙'}</button><button data-stop title="Stop this cue">■</button>
+      <div class="bar ${canSeek(r) ? 'seek' : ''}" title="${canSeek(r) ? 'Drag to jump through it' : ''}"><i></i></div><span class="te"></span><span class="t"></span></div>`).join('')
       : '<p class="muted">Nothing playing.</p>';
   }
   $('#sideBody').addEventListener('click', e => {
@@ -449,7 +570,8 @@ const UI = (() => {
       for (const el of $$('#playList .play')) {
         const r = Engine.runs.find(x => x.iid === el.dataset.iid); if (!r) continue;
         const t = Engine.timing(r);
-        el.querySelector('.t').textContent = t.paused ? 'paused' : t.live ? 'live ' + clock(t.elapsed) : t.label === 'delay' ? 'delay ' + clock(t.total - t.elapsed) : t.total ? '−' + clock(t.total - t.elapsed) : t.loop ? clock(t.elapsed) + ' loop' : t.up ? 'on screen' : clock(t.elapsed);
+        el.querySelector('.te').textContent = t.label === 'delay' ? 'pre-wait' : clock(t.elapsed);
+        el.querySelector('.t').textContent = (t.paused ? 'paused · ' : '') + (t.live ? 'live' : t.label === 'delay' ? '−' + clock(t.total - t.elapsed) : t.total ? '−' + clock(Math.max(0, t.total - t.elapsed)) : t.loop ? 'loop' : t.up ? 'on screen' : '');
         el.querySelector('.bar i').style.width = t.total ? clamp(t.elapsed / t.total * 100, 0, 100) + '%' : '0';
       }
       for (const row of $$('.row.running', listEl)) {
@@ -490,7 +612,7 @@ const UI = (() => {
     engineRedraw = requestAnimationFrame(() => {
       renderList(); renderStandby();
       const pl = $('#playList');
-      const ids = Engine.playing().map(r => r.iid + (r.paused ? 'p' : '')).join();
+      const ids = activeRuns().map(r => r.iid + (r.paused ? 'p' : '')).join();
       if (pl && pl.dataset.ids !== ids) { renderPlaying(); $('#playList').dataset.ids = ids; }
     });
   });
@@ -538,6 +660,205 @@ const UI = (() => {
 
   /* ---------- cue actions (from the inspector and keys) ---------- */
 
+  /* ---------- several cues at once ---------- */
+  function multiHtml() {
+    const list = [...Model.walk(show.cues)].map(([c]) => c).filter(c => selSet.has(c.id));
+    return `<div class="insp multi"><div class="ihead"><span class="ititle"><b>${list.length}</b> cues selected</span><div class="itabs"><button class="on">Selection</button></div></div>
+      <div class="ipane"><p class="muted" style="column-span:all">${list.slice(0, 12).map(c => esc((c.num ? c.num + ' ' : '') + Model.title(c, show))).join(' · ')}${list.length > 12 ? ' …' : ''}</p>
+      <div class="mbtns">
+        <button data-multi="group" title="⌘G">Make a group from them</button>
+        <button data-multi="renum">Renumber…</button>
+        <button data-multi="copy" title="⌘C">Copy</button>
+        <button data-multi="flag">Flag</button><button data-multi="unflag">Unflag</button>
+        <button data-multi="arm">Arm</button><button data-multi="disarm">Disarm</button>
+        <label>Colour <input type="color" data-multi-col value="#6F9BC4"></label><button data-multi="nocolor">Default colour</button>
+        ${show.lists.length > 1 ? `<label>Move to <select data-multi-list><option value="">choose a list…</option>${show.lists.map((l, i) => i === show._li ? '' : `<option value="${i}">${esc(l.name)}</option>`).join('')}</select></label>` : ''}
+        <button data-multi="del" class="danger">Delete them</button>
+      </div></div></div>`;
+  }
+  $('#inspector').addEventListener('click', e => {
+    const b = e.target.closest('[data-multi]'); if (!b) return;
+    const a = b.dataset.multi, list = [...Model.walk(show.cues)].map(([c]) => c).filter(c => selSet.has(c.id));
+    if (a === 'group') return groupSelected();
+    if (a === 'renum') return openRenumber();
+    if (a === 'copy') return copySel(false);
+    if (a === 'del') return deleteSelected();
+    snapshot();
+    if (a === 'flag' || a === 'unflag') list.forEach(c => c.flag = a === 'flag');
+    if (a === 'arm' || a === 'disarm') list.forEach(c => c.armed = a === 'arm');
+    if (a === 'nocolor') list.forEach(c => c.color = null);
+    changed();
+  });
+  $('#inspector').addEventListener('change', e => {
+    if (e.target.matches('[data-multi-col]')) { snapshot(); [...Model.walk(show.cues)].forEach(([c]) => { if (selSet.has(c.id)) c.color = e.target.value; }); changed(); }
+    if (e.target.matches('[data-multi-list]') && e.target.value !== '') {
+      const to = show.lists[+e.target.value], list = selectedTop().filter(c => !Model.parentOf(show, c.id));
+      if (!list.length) return toast('Only top-level cues can move to another list.');
+      snapshot(); for (const c of list) { show.cues.splice(show.cues.indexOf(c), 1); to.cues.push(c); }
+      toast(`Moved ${list.length} cues to ${to.name}`, 2500); sel = null; changed();
+    }
+  });
+
+  /* ---------- find and go to ---------- */
+  function openFind() {
+    const dlg = $('#findDlg'), inp = $('#findText'), out = $('#findList');
+    const run = () => {
+      const q = inp.value.trim().toLowerCase();
+      const hits = q ? [...Model.all(show)].map(([c]) => c).filter(c => [c.num, Model.title(c, show), c.notes, c.sound?.fileName, c.visual?.fileName, c.visual?.text].some(x => x && String(x).toLowerCase().includes(q))).slice(0, 60) : [];
+      out.innerHTML = hits.map((c, i) => `<button data-hit="${c.id}" class="${i === 0 ? 'on1' : ''}"><b>${esc(c.num)}</b> ${esc(Model.title(c, show))}<small>${esc(show.lists[Model.listIndexOf(show, c.id)]?.name || '')}${c.notes ? ' · ' + esc(c.notes.slice(0, 60)) : ''}</small></button>`).join('') || (q ? '<p class="muted">No cues match.</p>' : '');
+    };
+    inp.oninput = run;
+    inp.onkeydown = e => { if (e.key === 'Enter') { const b = out.querySelector('[data-hit]'); if (b) b.click(); } };
+    out.onclick = e => { const b = e.target.closest('[data-hit]'); if (!b) return; dlg.close(); reveal(b.dataset.hit); };
+    dlg.showModal(); inp.select(); run();
+  }
+  /** Shows a cue: its list, its groups open, selected (Edit) and scrolled into view. */
+  function reveal(id) {
+    const li = Model.listIndexOf(show, id); if (li < 0) return;
+    if (li !== show._li) Engine.setList(li);
+    for (let p = Model.parentOf(show, id); p; p = Model.parentOf(show, p.id)) openGroups.add(p.id);
+    sel = id; selSet = new Set([id]);
+    render();
+    const row = listEl.querySelector(`.row[data-id="${id}"]`);
+    if (row) { row.scrollIntoView({ block: 'center' }); row.classList.add('flash'); setTimeout(() => row.classList.remove('flash'), 1200); }
+  }
+  function openGoto() {
+    const dlg = $('#gotoDlg'), inp = $('#gotoText');
+    inp.value = '';
+    const go = () => {
+      const n = inp.value.trim().toLowerCase(); if (!n) return;
+      const c = [...Model.all(show)].map(([x]) => x).find(x => String(x.num).trim().toLowerCase() === n);
+      if (!c) return toast('No cue numbered ' + inp.value.trim());
+      const li = Model.listIndexOf(show, c.id); if (li !== show._li) Engine.setList(li);
+      Engine.standby = topOf(c.id); dlg.close(); render();
+      toast('Standing by: ' + (Model.find(show, Engine.standby).num || '') + ' ' + Model.title(Model.find(show, Engine.standby), show), 2000);
+    };
+    $('#gotoOk').onclick = go;
+    inp.onkeydown = e => { if (e.key === 'Enter') go(); };
+    dlg.showModal(); inp.focus();
+  }
+  /* ---------- show settings ---------- */
+  function openSettings() {
+    const st = show.settings;
+    const d = st.defaults || { soundDb: 0, soundFadeIn: 0, soundFadeOut: 0, picFadeIn: 0, picFadeOut: 1, numStep: 1 };
+    const n = (k, v, unit, step = 0.1, min = 0) => `<input type="number" data-set="${k}" value="${v}" step="${step}" min="${min}">${unit ? `<span class="muted">${unit}</span>` : ''}`;
+    $('#setBody').innerHTML = `<div class="insp">
+      <div class="h">STOPPING</div>
+      <div class="f"><span>Panic fade</span><div class="in">${n('panicTime', st.panicTime ?? 0.5, 's')}<span class="muted">Esc; twice = instant</span></div></div>
+      <div class="f"><span>Fade out all</span><div class="in">${n('fadeAllTime', st.fadeAllTime ?? 3, 's')}<span class="muted">F</span></div></div>
+      <div class="h">NEW CUES</div>
+      <div class="f"><span>Sound level</span><div class="in">${n('d.soundDb', d.soundDb, 'dB', 1, -60)}</div></div>
+      <div class="f"><span>Sound fade in / out</span><div class="in">${n('d.soundFadeIn', d.soundFadeIn, '')} ${n('d.soundFadeOut', d.soundFadeOut, 's')}</div></div>
+      <div class="f"><span>Picture fade in / out</span><div class="in">${n('d.picFadeIn', d.picFadeIn, '')} ${n('d.picFadeOut', d.picFadeOut, 's')}</div></div>
+      <div class="f"><span>Number new cues in steps of</span><div class="in">${n('d.numStep', d.numStep, '', 1, 1)}<span class="muted">e.g. 10 → 10, 20, 30</span></div></div>
+      <div class="f"><span></span><div class="in"><button id="setRenum">Renumber this cue list…</button></div></div>
+      <div class="h">CUE LIST COLUMNS <span class="muted" style="font-weight:400;letter-spacing:0">(this computer; or right-click the column titles)</span></div>
+      <div class="f"><span></span><div class="in">${COLS.map(([k, l]) => `<label><input type="checkbox" data-colset="${k}" ${hiddenCols.has(k) ? '' : 'checked'}> ${l}</label>`).join(' ')}</div></div>
+      <div class="h">MORE</div>
+      <div class="f"><span></span><div class="in"><button id="setSound">Sound output…</button><button id="setMidi">MIDI…</button><button id="setClock">Show clock sections…</button></div></div>
+    </div>`;
+    const body = $('#setBody');
+    body.onfocusin = () => snapshot();
+    body.oninput = e => {
+      const k = e.target.dataset.set; if (!k) return;
+      const v = parseFloat(e.target.value); if (!isFinite(v)) return;
+      if (k.startsWith('d.')) { st.defaults = st.defaults || Object.assign({}, d); st.defaults[k.slice(2)] = k === 'd.numStep' ? Math.max(1, Math.round(v)) : v; }
+      else st[k] = Math.max(0, v);
+      changed(false);
+    };
+    body.onchange = e => { if (e.target.dataset.colset) setCol(e.target.dataset.colset, e.target.checked); };
+    $('#setRenum').onclick = () => { $('#setDlg').close(); selSet = new Set(sel ? [sel] : []); openRenumber(); };
+    $('#setSound').onclick = () => { $('#setDlg').close(); $('#soundBtn').click(); };
+    $('#setMidi').onclick = () => { $('#setDlg').close(); openMidi(); };
+    $('#setClock').onclick = () => { $('#setDlg').close(); openClockDlg(); };
+    $('#setDlg').showModal();
+  }
+  $('#setBtn').onclick = openSettings;
+  $('#findBtn').onclick = openFind;
+  $('#gotoBtn').onclick = openGoto;
+  /** The selected cues in list order, leaving out any inside a selected group. */
+  function selectedTop() {
+    const all = [...Model.walk(show.cues)].map(([c]) => c);
+    const ids = selSet.size ? selSet : new Set(sel ? [sel] : []);
+    return all.filter(c => ids.has(c.id) && !ancestors(c.id).some(a => ids.has(a.id)));
+  }
+  const ancestors = id => { const out = []; for (let p = Model.parentOf(show, id); p; p = Model.parentOf(show, p.id)) out.push(p); return out; };
+  function deleteSelected() {
+    const list = selectedTop(); if (!list.length) return;
+    if (list.length === 1) return deleteCue(list[0].id);
+    snapshot();
+    const vis = visibleIds(), after = vis.slice(vis.indexOf(list[list.length - 1].id) + 1).find(id => !list.some(c => c.id === id || [...Model.walk([c])].some(([x]) => x.id === id)));
+    for (const c of list) { const l = Model.listOf(show, c.id); l.splice(l.findIndex(x => x.id === c.id), 1); }
+    sel = after || null; selSet = new Set(sel ? [sel] : []);
+    toast(`Deleted ${list.length} cues (⌘Z brings them back)`, 3000);
+    changed();
+  }
+  /** ⌘G: put the selected cues in a new group, where the first of them was. */
+  function groupSelected() {
+    const list = selectedTop(); if (!list.length) return;
+    const home = Model.listOf(show, list[0].id);
+    if (list.some(c => Model.listOf(show, c.id) !== home)) return toast('To group cues, select cues side by side in the same list or group.');
+    snapshot();
+    const g = Model.newCue('group');
+    if (home === show.cues) g.num = nextNum(show.lists.flatMap(l => l.cues));
+    const at = home.findIndex(x => x.id === list[0].id);
+    for (const c of list) home.splice(home.findIndex(x => x.id === c.id), 1);
+    home.splice(at, 0, g);
+    g.children = list;
+    // the group takes over the first cue's place in the sequence
+    if (home === show.cues) { g.after = list[list.length - 1].after; g.autoTime = list[list.length - 1].autoTime; list.forEach(c => { c.after = 'go'; }); }
+    sel = g.id; selSet = new Set([g.id]); openGroups.add(g.id);
+    changed();
+  }
+  function copySel(cut) {
+    const list = selectedTop(); if (!list.length) return;
+    clip = JSON.stringify(list);
+    try { localStorage.setItem('sav-clip', clip); } catch (e) { }
+    if (cut) { deleteSelected(); toast(`Cut ${list.length} cue${list.length > 1 ? 's' : ''}`, 1500); }
+    else toast(`Copied ${list.length} cue${list.length > 1 ? 's' : ''}`, 1500);
+  }
+  /** ⌘V: new copies after the selected cue. Fades and transport cues pasted with their target follow the copy. */
+  function pasteClip() {
+    const src = clip || localStorage.getItem('sav-clip'); if (!src) return toast('Nothing copied yet.');
+    let cues; try { cues = JSON.parse(src); } catch (e) { return; }
+    snapshot();
+    const map = new Map();
+    for (const c of cues) for (const [x] of Model.walk([c])) { const n = uid(); map.set(x.id, n); x.id = n; }
+    const used = new Set([...Model.all(show)].map(([x]) => x.num).filter(Boolean));
+    const keys = new Set([...Model.all(show)].map(([x]) => x.hotkey).filter(Boolean));
+    let list = show.cues, at = list.length;
+    if (sel && Model.find(show, sel)) { list = Model.listOf(show, sel); at = list.findIndex(x => x.id === sel) + 1; }
+    for (const c of cues) {
+      for (const [x] of Model.walk([c])) {
+        if (x.fade?.target && map.has(x.fade.target)) x.fade.target = map.get(x.fade.target);
+        if (x.ctl?.target && map.has(x.ctl.target)) x.ctl.target = map.get(x.ctl.target);
+        if (x.num && used.has(x.num)) x.num = (x === c && list === show.cues) ? nextNum(show.lists.flatMap(l => l.cues).concat(cues)) : '';
+        if (x.num) used.add(x.num);
+        if (x.hotkey && keys.has(x.hotkey)) x.hotkey = '';   // a copy doesn't steal the original's hotkey
+      }
+      Model.migrate({ lists: [{ cues: [c] }], settings: show.settings });
+      list.splice(at++, 0, c);
+    }
+    selSet = new Set(cues.map(c => c.id)); sel = cues[cues.length - 1].id;
+    toast(`Pasted ${cues.length} cue${cues.length > 1 ? 's' : ''}`, 1500);
+    changed();
+  }
+  /** Renumber the selected cues (or the whole list) from a start, in steps. */
+  function openRenumber() {
+    const list = selSet.size > 1 ? [...Model.walk(show.cues)].map(([c]) => c).filter(c => selSet.has(c.id)) : null;
+    $('#renWhat').textContent = list ? `The ${list.length} selected cues, in list order.` : `Every top-level cue in “${show.lists[show._li].name}”.`;
+    $('#renDlg').showModal();
+    $('#renOk').onclick = () => {
+      const start = parseFloat($('#renStart').value), step = parseFloat($('#renStep').value);
+      if (!isFinite(start) || !isFinite(step) || step <= 0) return toast('Type a start number and a step above 0.');
+      const cues = list || show.cues;
+      const nums = cues.map((c, i) => String(+(start + i * step).toFixed(3)));
+      const clash = [...Model.all(show)].filter(([x]) => !cues.includes(x) && nums.includes(x.num)).map(([x]) => x.num);
+      if (clash.length) return toast('Those numbers clash with cue ' + clash.slice(0, 5).join(', ') + '. Pick another start.', 5000);
+      snapshot(); cues.forEach((c, i) => { c.num = nums[i]; }); $('#renDlg').close(); changed();
+    };
+  }
+
   function deleteCue(id) {
     const c = Model.find(show, id); if (!c) return;
     snapshot();
@@ -584,6 +905,16 @@ const UI = (() => {
     if (cmd && e.key === 'Enter') { e.preventDefault(); const id = mode === 'edit' ? sel : Engine.standby; if (id) Engine.playOnly(id); return; }
     if (cmd && e.key.toLowerCase() === 'd' && mode === 'edit' && sel && !typing) { e.preventDefault(); return duplicate(sel); }
     if (typing) { if (e.key === 'Escape') e.target.blur(); return; }
+    if (cmd && !e.shiftKey && !e.altKey) {
+      const ck = e.key.toLowerCase();
+      if (ck === 'f') { e.preventDefault(); return openFind(); }
+      if (ck === 'j') { e.preventDefault(); return openGoto(); }
+      if (ck === 'a' && mode === 'edit') { e.preventDefault(); selSet = new Set(visibleIds()); sel = sel || [...selSet][0] || null; return render(); }
+      if (mode === 'edit' && ck === 'c' && sel) { e.preventDefault(); return copySel(false); }
+      if (mode === 'edit' && ck === 'x' && sel) { e.preventDefault(); return copySel(true); }
+      if (mode === 'edit' && ck === 'v') { e.preventDefault(); return pasteClip(); }
+      if (mode === 'edit' && ck === 'g' && sel) { e.preventDefault(); return groupSelected(); }
+    }
     if (e.code === 'Space') { e.preventDefault(); if (!e.repeat && now() - lastGo > 300) { lastGo = now(); $('#go').click(); } return; }
     if (e.key === 'Escape') { e.preventDefault(); return Engine.panic(); }
     if (Triggers.key(e)) return;
@@ -601,10 +932,17 @@ const UI = (() => {
       e.preventDefault();
       const d = e.key === 'ArrowDown' ? 1 : -1;
       if (mode === 'run') { const i = show.cues.findIndex(c => c.id === Engine.standby); const j = clamp((i < 0 ? show.cues.length : i) + d, 0, show.cues.length - 1); Engine.standby = show.cues[j]?.id || null; }
-      else { const flat = [...Model.walk(show.cues)].map(([c]) => c.id); const i = flat.indexOf(sel); sel = flat[clamp(i + d, 0, flat.length - 1)]; }
+      else { const flat = visibleIds(); const i = flat.indexOf(sel); sel = flat[clamp(i + d, 0, flat.length - 1)]; selSet = new Set(sel ? [sel] : []); }
       return render();
     }
-    if (mode === 'edit' && sel && (e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); return deleteCue(sel); }
+    if (mode === 'edit' && sel && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      e.preventDefault();
+      const c = Model.find(show, sel);
+      if (c?.kind === 'group') return toggleGroup(c.id, e.key === 'ArrowRight');
+      if (e.key === 'ArrowLeft') { const p = Model.parentOf(show, sel); if (p) toggleGroup(p.id, false); }
+      return;
+    }
+    if (mode === 'edit' && sel && (e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); return deleteSelected(); }
     if (mode === 'edit' && /^[1-9]$/.test(e.key)) addCue(['sound', 'video-media', 'video-text', 'video-colour', 'video-spot', 'group', 'fade', 'wait', 'memo'][+e.key - 1]);
   });
   let lastGo = 0;
@@ -695,7 +1033,8 @@ const UI = (() => {
     onMode: f => modeListeners.add(f),
     changed, snapshot, render, openShow, home, saveNow, confirmBox, isMissing, checkMissing, openMidi,
     chooseFile(id) { pendingFileFor = id; const c = Model.find(show, id); pickFiles(c.kind === 'sound' ? 'audio/*,video/*' : 'video/*,image/*'); },
-    deleteCue, duplicate, nudge, outOfGroup
+    deleteCue, duplicate, nudge, outOfGroup, deleteSelected, groupSelected, openRenumber, toggleGroup,
+    get selSet() { return selSet; }, copySel, pasteClip
   };
 })();
 
@@ -789,6 +1128,7 @@ const Inspector = (() => {
     if (c.kind === 'group') {
       h += '<div class="sec"></div>' + f('Plays', sel(c, 'mode', [['all', 'Everything inside together'], ['playlist', 'One after another (playlist)'], ['random', 'One at random']]));
       if (c.mode === 'playlist') h += f('', chk(c, 'shuffle', 'Shuffle') + ' ' + chk(c, 'loopList', 'Loop until stopped'));
+      if ((c.mode || 'all') === 'all' && c.children.length) h += timeline(c, show);
       if (c.mode === 'playlist') h += f('Crossfade', num(c, 'xfade', { min: 0, unit: 's' }) + '<span class="muted">0 = one straight after another</span>');
       h += `<p class="muted" style="margin-top:8px">${{
         all: 'Every cue inside starts together when this group fires. Use each one’s delay to stagger them.',
@@ -843,6 +1183,32 @@ const Inspector = (() => {
       + `<div class="ipanes">${tabs.map(t => `<div class="ipane" data-pane="${t.id}" ${t.id === on ? '' : 'hidden'}>${t.html}</div>`).join('')}</div></div>`;
     return h;
     return h;
+  }
+
+  /* The group timeline: when each cue inside starts (its pre-wait) and how long it runs.
+     Drag a bar sideways to change its pre-wait. */
+  function timeline(g, show) {
+    const kids = g.children.map(ch => { const l = Model.length(ch); return { ch, a: ch.delay || 0, len: typeof l === 'number' ? l : null }; });
+    const end = Math.max(5, ...kids.map(k => k.a + (k.len ?? 3)));
+    const scale = end * 1.15, step = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300].find(x => scale / x <= 10) || 600;
+    let ticks = ''; for (let t = 0; t <= scale; t += step) ticks += `<span style="left:${t / scale * 100}%">${clock(t).replace(/\.0$/, '')}</span>`;
+    const rows = kids.map(k => `<div class="tlrow"><span class="tll">${esc(k.ch.num || '')} ${esc(Model.title(k.ch, show))}</span><div class="tlt"><div class="tlb ${k.len == null ? 'open' : ''}" data-ch="${k.ch.id}" title="Starts at ${clock(k.a)}${k.len != null ? ', runs ' + clock(k.len) : ''}. Drag to move." style="left:${k.a / scale * 100}%;width:${Math.max(0.8, (k.len ?? (scale - k.a)) / scale * 100)}%;background:${k.ch.color || Model.colors[k.ch.kind]}">${clock(k.a)}</div></div></div>`).join('');
+    return `<div class="tl" data-tl data-scale="${scale}"><div class="tlh">Timeline <span class="muted">drag a bar to change when it starts</span></div><div class="tlrow"><span></span><div class="tlr">${ticks}</div></div>${rows}</div>`;
+  }
+  function wireTimeline(root) {
+    const tl = root.querySelector('[data-tl]'); if (!tl) return;
+    const scale = +tl.dataset.scale;
+    tl.addEventListener('pointerdown', e => {
+      const bar = e.target.closest('.tlb'); if (!bar) return;
+      const ch = Model.find(UI.show, bar.dataset.ch); if (!ch) return;
+      e.preventDefault(); bar.setPointerCapture(e.pointerId); UI.snapshot();
+      const x0 = e.clientX, d0 = ch.delay || 0, w = bar.parentElement.getBoundingClientRect().width;
+      bar.onpointermove = ev => {
+        ch.delay = Math.max(0, Math.round((d0 + (ev.clientX - x0) / w * scale) * 10) / 10);
+        bar.style.left = ch.delay / scale * 100 + '%'; bar.textContent = clock(ch.delay);
+      };
+      bar.onpointerup = bar.onpointercancel = () => { bar.onpointermove = null; UI.changed(true); };
+    });
   }
 
   /* Triggers: hotkey, MIDI, time of day */
@@ -1026,6 +1392,7 @@ const Inspector = (() => {
 
   function wire(root, c) {
     waveform(root, c);
+    wireTimeline(root);
     root.addEventListener('click', e => {
       const t = e.target.closest('[data-tab]'); if (!t) return;
       activeTab = t.dataset.tab;
