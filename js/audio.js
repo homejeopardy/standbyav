@@ -78,6 +78,22 @@ const Sound = (() => {
     return { el, src, up, pan, g, dk, url, routed: false, stopped: false, shape: 'even' };
   }
 
+  /** Live input (a Mic cue): the same chain as a file, fed from a microphone or line input. */
+  async function prepareMic(deviceId) {
+    if (!ctx) return null;
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: {
+      deviceId: deviceId ? { exact: deviceId } : undefined,
+      echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    const src = ctx.createMediaStreamSource(stream);
+    const up = bus(), pan = ctx.createStereoPanner(), g = ctx.createGain(), dk = ctx.createGain();
+    g.gain.value = 0;
+    src.connect(up); up.connect(pan); pan.connect(g); g.connect(dk);
+    return { el: null, stream, src, up, pan, g, dk, routed: false, stopped: false, shape: 'even', live: true };
+  }
+  async function inputs() {
+    try { return (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput'); } catch (e) { return []; }
+  }
+
   /** Starts a sound. opts: { db, fadeIn, route: 'both'|'mains'|'mons', start, loop, pan, rate, pitch, shape } */
   function play(h, opts) {
     if (!h) return null;
@@ -87,18 +103,20 @@ const Sound = (() => {
       if (route !== 'mains') h.dk.connect(mons);
       h.routed = true;
     }
-    h.el.loop = !!opts.loop;
     h.shape = opts.shape || 'even';
     setPan(h, opts.pan || 0);
-    setRate(h, opts.rate || 1, opts.pitch);
-    try { h.el.currentTime = opts.start || 0; } catch (e) { }
+    if (h.el) {
+      h.el.loop = !!opts.loop;
+      setRate(h, opts.rate || 1, opts.pitch);
+      try { h.el.currentTime = opts.start || 0; } catch (e) { }
+    }
     const target = dbToGain(opts.db ?? 0);
     const t = ctx.currentTime;
     h.g.gain.cancelScheduledValues(t);
     if (opts.fadeIn > 0) { h.g.gain.setValueAtTime(0, t); curve(h.g.gain, 0, target, opts.fadeIn, h.shape); }
     else h.g.gain.setValueAtTime(target, t);
     h.level = opts.db ?? 0;
-    const p = h.el.play();
+    const p = h.el?.play();
     if (p) p.catch(e => console.warn('play failed', e));
     return h;
   }
@@ -122,14 +140,14 @@ const Sound = (() => {
     param.setValueCurveAtTime(pts, t, sec);
   }
 
-  function fadeTo(h, db, sec) {
+  function fadeTo(h, db, sec, shape) {
     if (!h || h.stopped || !ctx) return;
     const p = h.g.gain, t = ctx.currentTime;
     const cur = p.value;
     p.cancelScheduledValues(t);
     p.setValueAtTime(cur, t);
     const target = dbToGain(db);
-    if (sec > 0) curve(p, cur, target, sec, h.shape); else p.setValueAtTime(target, t);
+    if (sec > 0) curve(p, cur, target, sec, shape || h.shape); else p.setValueAtTime(target, t);
     h.level = db;
   }
 
@@ -137,7 +155,7 @@ const Sound = (() => {
   function setPan(h, v) { if (h && h.pan && ctx) h.pan.pan.setTargetAtTime(clamp(v, -1, 1), ctx.currentTime, 0.02); }
   /** Speed. pitch = true changes the pitch with the speed (like a tape); false keeps it. */
   function setRate(h, r, pitch = true) {
-    if (!h) return;
+    if (!h || !h.el) return;
     h.el.preservesPitch = !pitch;
     h.el.playbackRate = clamp(r || 1, 0.25, 4);
   }
@@ -153,6 +171,7 @@ const Sound = (() => {
   function stop(h) {
     if (!h || h.stopped) return;
     h.stopped = true;
+    if (h.stream) { h.stream.getTracks().forEach(t => t.stop()); try { h.dk.disconnect(); h.g.disconnect(); h.pan.disconnect(); h.up.disconnect(); h.src.disconnect(); } catch (e) { } return; }
     try { h.el.pause(); } catch (e) { }
     try { h.dk?.disconnect(); h.g.disconnect(); h.pan?.disconnect(); h.up.disconnect(); h.src.disconnect(); } catch (e) { }
     h.el.removeAttribute('src');
@@ -176,7 +195,7 @@ const Sound = (() => {
   }
 
   return {
-    ensure, prepare, play, fadeTo, stop, devices, setPan, setRate, duck,
+    ensure, prepare, prepareMic, inputs, play, fadeTo, stop, devices, setPan, setRate, duck,
     get ready() { return !!ctx && ctx.state === 'running'; },
     get channels() { return channels; },
     get prefs() { return prefs; },

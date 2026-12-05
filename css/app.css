@@ -85,7 +85,7 @@ header.bar{display:flex;align-items:center;gap:8px;padding:8px 12px;background:v
 .note{margin-top:10px;background:#2C2A22;border-left:3px solid var(--notes);padding:8px 10px;border-radius:4px;color:#F3E6C0;white-space:pre-wrap}
 .sidebody{flex:1;overflow:auto;padding:10px 14px}
 .h{font-size:11px;font-weight:800;letter-spacing:.06em;color:var(--dim);margin:12px 0 6px}
-.play{display:grid;grid-template-columns:minmax(0,1fr) auto 28px;gap:8px;align-items:center;padding:7px 0;border-top:1px solid var(--line);position:relative}
+.play{display:grid;grid-template-columns:minmax(0,1fr) auto 28px 28px;gap:8px;align-items:center;padding:7px 0;border-top:1px solid var(--line);position:relative}
 .play .t{font-variant-numeric:tabular-nums;color:var(--dim);font-size:12.5px}
 .play .bar{grid-column:1/-1;height:3px;background:#3A3C42;border-radius:2px;overflow:hidden}
 .play .bar i{display:block;height:100%;background:var(--green)}
@@ -171,3 +171,14 @@ footer.status button.deck.on{color:var(--ink)}
 .insp details.more[open] summary::before{content:'▾ '}
 .row .nm .flag{color:#FF5A5A;margin-right:6px;font-weight:700}
 .row .nm .tag{font-size:10px;font-weight:700;letter-spacing:.04em;color:#9FC4FF;border:1px solid #3B5A8A;border-radius:3px;padding:0 4px;margin-left:6px;vertical-align:1px}
+/* transport tools under GO, tags */
+.sbtools{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px}
+.sbtools button{font-size:12.5px;padding:5px 6px}
+.sbtools button.on{background:#3A3220;border-color:var(--standby);color:var(--standby)}
+.sbtools kbd{font-size:10px;opacity:.7}
+.sbname .loaded{font-size:12.5px;color:var(--standby);font-weight:600;margin-top:2px}
+.sbname .loaded button{padding:0 6px;font-size:11px;margin-left:4px}
+.row .nm .tag.off{color:#FF9A9A;border-color:#7A3B3B}
+.row .nm .tag.key{color:#D8D8D8;border-color:#55575E}
+.row.disarmed .nm,.row.disarmed .num{opacity:.45;text-decoration:line-through}
+.row.paused .len{color:var(--standby)}

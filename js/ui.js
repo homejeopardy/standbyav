@@ -133,6 +133,12 @@ const UI = (() => {
     if (kind === 'fade') {
       const target = [...Engine.playing()].pop()?.cue || prevMedia();
       if (target) c.fade.target = target.id;
+      c.fade.shape = 'smooth';
+    }
+    if (Model.control.includes(kind)) {
+      const s0 = sel && Model.find(show, sel);
+      const target = kind === 'goto' ? s0 : (s0 && !Model.control.includes(s0.kind) && s0.kind !== 'memo' ? s0 : prevMedia());
+      if (target && target.id !== c.id) c.ctl.target = target.id;
     }
     insertCue(c);
     setMode('edit');
@@ -255,13 +261,13 @@ const UI = (() => {
     if (!show.cues.length) html += `<div class="empty"><b>No cues yet.</b><br>Drop sound, video or picture files here, or use <b>+ Add</b>.</div>`;
     for (const [c, parent] of Model.walk(show.cues)) {
       const isTop = !parent;
-      const cls = ['row', isTop ? '' : 'child', c.id === Engine.standby ? 'standby' : '', mode === 'edit' && c.id === sel ? 'sel' : '', running.has(c.id) ? 'running' : ''].join(' ');
+      const cls = ['row', c.armed === false ? 'disarmed' : '', Engine.runs.some(r => r.alive && r.paused && r.cue.id === c.id) ? 'paused' : '', isTop ? '' : 'child', c.id === Engine.standby ? 'standby' : '', mode === 'edit' && c.id === sel ? 'sel' : '', running.has(c.id) ? 'running' : ''].join(' ');
       const col = c.color || Model.colors[c.kind];
       html += `<div class="${cls}" data-id="${c.id}" draggable="${mode === 'edit'}">
         <span class="mark">${c.id === Engine.standby ? '▶' : ''}</span><span class="k" style="background:${col}"></span>
         <span class="num">${esc(c.num)}</span><span class="ic" title="${Model.kinds[c.kind].label}">${Model.kinds[c.kind].icon}</span>
-        <span class="nm">${c.flag ? '<span class="flag" title="Flagged for later">⚑</span>' : ''}${esc(Model.title(c, show))}${monOnly(c) ? '<span class="tag" title="Plays only on the monitors">MONITORS</span>' : ''}${isMissing(c) ? '<span class="miss">missing file</span>' : ''}</span>
-        <span class="d">${c.delay > 0 ? short(c.delay) : ''}</span><span class="len">${running.has(c.id) ? 'playing' : esc(lenText(c))}</span>
+        <span class="nm">${c.flag ? '<span class="flag" title="Flagged for later">⚑</span>' : ''}${esc(Model.title(c, show))}${monOnly(c) ? '<span class="tag" title="Plays only on the monitors">MONITORS</span>' : ''}${c.armed === false ? '<span class="tag off" title="Disarmed: does nothing when it fires">DISARMED</span>' : ''}${c.hotkey ? `<span class="tag key" title="Hotkey">${esc(Triggers.keyName(c.hotkey))}</span>` : ''}${c.midiIn ? '<span class="tag key" title="MIDI trigger: ' + esc(Midi.describe(c.midiIn)) + '">MIDI</span>' : ''}${c.clockAt ? `<span class="tag key" title="Starts by itself at this time of day">${esc(c.clockAt)}</span>` : ''}${isMissing(c) ? '<span class="miss">missing file</span>' : ''}</span>
+        <span class="d">${c.delay > 0 ? short(c.delay) : ''}</span><span class="len">${running.has(c.id) ? (Engine.runs.some(r => r.alive && r.paused && r.cue.id === c.id) ? 'paused' : 'playing') : esc(lenText(c))}</span>
         <span class="then">${esc(thenText(c, isTop))}</span><i class="prog" style="width:0"></i></div>`;
     }
     listEl.innerHTML = html;
@@ -314,6 +320,10 @@ const UI = (() => {
     const c = Engine.standby && Model.find(show, Engine.standby);
     $('#sbName').innerHTML = c ? `<span class="n">${esc(c.num)}</span>${esc(Model.title(c, show))}` : '<span class="muted">End of the cue list</span>';
     $('#go').disabled = !c;
+    const la = Engine.loadAt;
+    if (la > 0 && c) $('#sbName').insertAdjacentHTML('beforeend', `<div class="loaded">starts at ${clock(la)} <button id="unload" title="Start from the top">✕</button></div>`);
+    $('#pauseBtn').innerHTML = Engine.anyPaused && !Engine.runs.some(r => r.alive && !r.paused && !r.stopping) ? 'Carry on <kbd>P</kbd>' : 'Pause all <kbd>P</kbd>';
+    $('#pauseBtn').classList.toggle('on', Engine.anyPaused);
     $('#sbNote').hidden = !(c && c.notes);
     $('#sbNote').textContent = c?.notes || '';
     $('#banners').innerHTML = (Projection.blackout ? '<div class="banner">BLACKOUT · B to bring the picture back</div>' : '') + (Engine.rehearsal ? '<div class="banner reh">REHEARSAL · no automatic follows</div>' : '');
@@ -380,13 +390,15 @@ const UI = (() => {
   function renderPlaying() {
     const box = $('#playList'); if (!box) return;
     const list = Engine.playing();
-    box.innerHTML = list.length ? list.map(r => `<div class="play" data-iid="${r.iid}"><span>${esc(r.cue.num)} ${esc(Model.title(r.cue, show))}${r.error ? ' <span class="warn">(' + r.error + ')</span>' : ''}</span><span class="t"></span><button title="Stop this cue">■</button><div class="bar"><i></i></div></div>`).join('')
+    box.innerHTML = list.length ? list.map(r => `<div class="play" data-iid="${r.iid}"><span>${esc(r.cue.num)} ${esc(Model.title(r.cue, show))}${r.error ? ' <span class="warn">(' + r.error + ')</span>' : ''}</span><span class="t"></span><button data-pp title="${r.paused ? 'Carry on' : 'Pause'}">${r.paused ? '▶' : '❙❙'}</button><button data-stop title="Stop this cue">■</button><div class="bar"><i></i></div></div>`).join('')
       : '<p class="muted">Nothing playing.</p>';
   }
   $('#sideBody').addEventListener('click', e => {
     const b = e.target.closest('.play button'); if (!b) return;
     const r = Engine.runs.find(x => x.iid === b.closest('.play').dataset.iid);
-    if (r) Engine.stop(r);
+    if (!r) return;
+    if (b.dataset.pp != null) { r.paused ? Engine.resumeRun(r) : Engine.pauseRun(r); renderPlaying(); }
+    else Engine.stop(r);
   });
 
   /** Moving parts, every frame: times, progress bars, meters, clock. */
@@ -395,7 +407,7 @@ const UI = (() => {
       for (const el of $$('#playList .play')) {
         const r = Engine.runs.find(x => x.iid === el.dataset.iid); if (!r) continue;
         const t = Engine.timing(r);
-        el.querySelector('.t').textContent = t.label === 'delay' ? 'delay ' + clock(t.total - t.elapsed) : t.total ? '−' + clock(t.total - t.elapsed) : t.loop ? clock(t.elapsed) + ' loop' : t.up ? 'on screen' : clock(t.elapsed);
+        el.querySelector('.t').textContent = t.paused ? 'paused' : t.live ? 'live ' + clock(t.elapsed) : t.label === 'delay' ? 'delay ' + clock(t.total - t.elapsed) : t.total ? '−' + clock(t.total - t.elapsed) : t.loop ? clock(t.elapsed) + ' loop' : t.up ? 'on screen' : clock(t.elapsed);
         el.querySelector('.bar i').style.width = t.total ? clamp(t.elapsed / t.total * 100, 0, 100) + '%' : '0';
       }
       for (const row of $$('.row.running', listEl)) {
@@ -435,7 +447,7 @@ const UI = (() => {
     engineRedraw = requestAnimationFrame(() => {
       renderList(); renderStandby();
       const pl = $('#playList');
-      const ids = Engine.playing().map(r => r.iid).join();
+      const ids = Engine.playing().map(r => r.iid + (r.paused ? 'p' : '')).join();
       if (pl && pl.dataset.ids !== ids) { renderPlaying(); $('#playList').dataset.ids = ids; }
     });
   });
@@ -449,6 +461,21 @@ const UI = (() => {
   $('#homeBtn').onclick = home;
   $('#go').onclick = () => { Engine.go().then(renderStatus); };
   $('#fadeAllBtn').onclick = () => Engine.fadeAll();
+  $('#pauseBtn').onclick = () => Engine.togglePause();
+  $('#loadBtn').onclick = () => openLoad();
+  $('#sbName').addEventListener('click', e => { if (e.target.closest('#unload')) Engine.loadAt = 0; });
+  /* Load to time: the next GO starts the standby cue part-way in. */
+  function openLoad() {
+    const c = Engine.standby && Model.find(show, Engine.standby);
+    if (!c) return toast('Nothing is standing by.');
+    $('#loadWhat').innerHTML = `Standing by: <b>${esc(c.num)} ${esc(Model.title(c, show))}</b>`;
+    $('#loadTime').value = Engine.loadAt ? clock(Engine.loadAt) : '';
+    $('#loadDlg').showModal(); $('#loadTime').focus();
+  }
+  const parseTime = t => { t = String(t).trim(); if (!t) return 0; const p = t.split(':').map(Number); if (p.some(n => !isFinite(n))) return null; return p.reduce((a, n) => a * 60 + n, 0); };
+  $('#loadOk').onclick = () => { const v = parseTime($('#loadTime').value); if (v == null) return toast('Type a time like 1:30'); Engine.loadAt = v; $('#loadDlg').close(); };
+  $('#loadClear').onclick = () => { Engine.loadAt = 0; $('#loadDlg').close(); };
+  $('#loadTime').addEventListener('keydown', e => { if (e.key === 'Enter') $('#loadOk').click(); });
   $('#panicBtn').onclick = () => Engine.panic();
   $('#boBtn').onclick = () => { Projection.setBlackout(!Projection.blackout); renderStandby(); };
   $('#rehBtn').onclick = () => { Engine.rehearsal = !Engine.rehearsal; };
@@ -501,7 +528,7 @@ const UI = (() => {
 
   document.addEventListener('keydown', e => {
     if ($('#app').hidden || document.querySelector('dialog[open]')) return;
-    const typing = e.target.matches('input,textarea,select,[contenteditable]');
+    const typing = !!e.target.matches?.('input,textarea,select,[contenteditable]');
     const cmd = e.metaKey || e.ctrlKey;
     if (cmd && e.key.toLowerCase() === 'z') { if (typing) return; e.preventDefault(); return e.shiftKey ? doRedo() : doUndo(); }
     if (cmd && e.key === 'Enter') { e.preventDefault(); const id = mode === 'edit' ? sel : Engine.standby; if (id) Engine.playOnly(id); return; }
@@ -509,8 +536,12 @@ const UI = (() => {
     if (typing) { if (e.key === 'Escape') e.target.blur(); return; }
     if (e.code === 'Space') { e.preventDefault(); if (!e.repeat && now() - lastGo > 300) { lastGo = now(); $('#go').click(); } return; }
     if (e.key === 'Escape') { e.preventDefault(); return Engine.panic(); }
+    if (Triggers.key(e)) return;
     if (cmd || e.altKey) return;
     const k = e.key.toLowerCase();
+    if (k === 'p') return Engine.togglePause();
+    if (k === 't') { e.preventDefault(); return openLoad(); }
+    if (k === 'v') { const id = mode === 'edit' ? sel : Engine.standby; if (id) Engine.playOnly(id); return; }
     if (k === 'f') return Engine.fadeAll();
     if (k === 'b') return $('#boBtn').click();
     if (k === 'r') return $('#rehBtn').click();
@@ -547,7 +578,9 @@ const UI = (() => {
         <div class="f"><span>Mains level</span><div class="in"><input type="range" min="-40" max="10" step="1" value="${p.mainsDB}" data-m="mains"><span class="val">${p.mainsDB} dB</span><button data-tone="mains">Test tone</button></div></div>
         <div class="f"><span>Monitors level</span><div class="in"><input type="range" min="-40" max="10" step="1" value="${p.monsDB}" data-m="mons"><span class="val">${p.monsDB} dB</span><button data-tone="mons">Test tone</button></div></div>
       </div>
-      <p class="muted" style="margin-top:12px">These belong to this computer, not the show. Test tones are 1 second at −20 dB.</p>`;
+      <p class="muted" style="margin-top:12px">These belong to this computer, not the show. Test tones are 1 second at −20 dB.</p>
+      <p><button id="midiOpen">MIDI…</button> <span class="muted">MIDI output for MIDI cues, and GO / Pause / Panic from a MIDI device</span></p>`;
+    $('#midiOpen').onclick = () => { $('#soundDlg').close(); openMidi(); };
     $('#devSel').onchange = async e => {
       if (Engine.playing().length && !(await confirmBox('Changing the output stops everything that’s playing. Carry on?'))) { renderSoundDlg(); return; }
       Engine.stopAll(true);
@@ -558,6 +591,34 @@ const UI = (() => {
     $$('#soundBody [data-m]').forEach(r => r.oninput = () => { Sound.setMaster(r.dataset.m, +r.value); r.nextElementSibling.textContent = r.value + ' dB'; });
     $$('#soundBody [data-tone]').forEach(b => b.onclick = async () => { await Sound.tone(b.dataset.tone); renderStatus(); $('#chInfo').textContent = Sound.channels >= 4 ? 'This output has 4 or more channels: mains and monitors both work.' : 'This output has only ' + Sound.channels + ' channel' + (Sound.channels === 1 ? '' : 's') + ': the monitors will be silent.'; });
   }
+
+  /* ---------- MIDI settings ---------- */
+  async function openMidi() {
+    const dlg = $('#midiDlg'), body = $('#midiBody');
+    const ctl = show.settings.midiCtl || (show.settings.midiCtl = { go: null, pause: null, panic: null });
+    const draw = () => {
+      if (!Midi.supported) { body.innerHTML = '<p>This browser has no MIDI. Use Chrome.</p>'; return; }
+      if (!Midi.ready) { body.innerHTML = '<p>Chrome will ask once to let this site use MIDI devices.</p><p><button id="midiAllow" class="on">Allow MIDI</button></p>'; $('#midiAllow').onclick = async () => { await Midi.enable(); draw(); }; return; }
+      const outs = Midi.outputs(), ins = Midi.inputs();
+      const row = (k, label) => `<div class="f"><span>${label}</span><div class="in"><b>${Midi.learning && learnFor === k ? 'Waiting for MIDI… press a key or button' : esc(Midi.describe(ctl[k]))}</b><button data-learn="${k}">Learn</button>${ctl[k] ? `<button data-clear="${k}">Clear</button>` : ''}</div></div>`;
+      body.innerHTML = `<div class="insp">
+        <div class="f"><span>Send MIDI cues to</span><div class="in"><select id="midiOut">${outs.length ? outs.map(o => `<option ${o.name === Midi.prefs.out ? 'selected' : ''}>${esc(o.name)}</option>`).join('') : '<option value="">No MIDI outputs found</option>'}</select></div></div>
+        <p class="muted">Inputs: ${ins.length ? ins.map(i => esc(i.name)).join(', ') : 'none connected'}</p>
+        <div class="sec"></div>${row('go', 'GO')}${row('pause', 'Pause all')}${row('panic', 'Panic')}</div>
+        <p class="muted" style="margin-top:10px">The output belongs to this computer. The GO / Pause / Panic messages are saved with the show. A cue can also have its own MIDI trigger (cue options → Triggers).</p>`;
+      $('#midiOut').onchange = e => Midi.setOut(e.target.value);
+    };
+    let learnFor = null;
+    body.onclick = e => {
+      const l = e.target.closest('[data-learn]'), c = e.target.closest('[data-clear]');
+      if (l) { learnFor = l.dataset.learn; Midi.learn(m => { snapshot(); ctl[learnFor] = { type: m.type === 'noteoff' ? 'note' : m.type, channel: m.channel, a: m.a }; learnFor = null; changed(false); draw(); }); draw(); }
+      if (c) { snapshot(); ctl[c.dataset.clear] = null; changed(false); draw(); }
+    };
+    dlg.onclose = () => Midi.cancelLearn();
+    draw(); dlg.showModal();
+    if (!Midi.ready && Midi.supported) { await Midi.enable(); draw(); }
+  }
+  Midi.onChange(() => { if ($('#midiDlg').open && !Midi.learning) { /* port list changed */ } });
 
   function confirmBox(text) {
     return new Promise(res => {
@@ -581,7 +642,7 @@ const UI = (() => {
   return {
     get show() { return show; }, get sel() { return sel; }, get mode() { return mode; }, setMode, addEmpty,
     onMode: f => modeListeners.add(f),
-    changed, snapshot, render, openShow, home, saveNow, confirmBox, isMissing, checkMissing,
+    changed, snapshot, render, openShow, home, saveNow, confirmBox, isMissing, checkMissing, openMidi,
     chooseFile(id) { pendingFileFor = id; const c = Model.find(show, id); pickFiles(c.kind === 'sound' ? 'audio/*,video/*' : 'video/*,image/*'); },
     deleteCue, duplicate, nudge, outOfGroup
   };
@@ -623,9 +684,10 @@ const Inspector = (() => {
     h += f('Delay', num(c, 'delay', { min: 0, unit: 's' }));
     if (top) h += f('Then', sel(c, 'after', [['go', 'Wait for GO'], ['auto', 'Start next after…'], ['follow', 'Start next when done']]) + (c.after === 'auto' ? num(c, 'autoTime', { min: 0, unit: 's' }) : ''));
     if (top && show.settings.clock?.sections.length) h += f('Starts clock section', sel(c, 'clock', [['', '—'], ...show.settings.clock.sections.map(x => [x.id, x.name])]));
-    h += f('Flag', chk(c, 'flag', 'Flag for later') + '<span class="muted">shows ⚑ in the list</span>');
+    h += f('Flag', chk(c, 'flag', 'Flag for later') + ' ' + chk(c, 'armed', 'Armed') + '<span class="muted">disarmed = does nothing</span>');
     h += f('Colour', `<input type="color" data-k="color" data-t="str" value="${esc(c.color || Model.colors[c.kind])}">${c.color ? '<button data-act="nocolor">Default</button>' : ''}`);
     h += f('Notes', `<textarea data-k="notes" data-t="str" placeholder="Shown large next to GO when this cue is standing by">${esc(c.notes)}</textarea>`, 'wide');
+    if (c.kind !== 'memo') h += triggers(c);
 
     if (c.kind === 'sound') {
       h += '<div class="sec"></div>' + fileRow(c, 'sound');
@@ -641,6 +703,7 @@ const Inspector = (() => {
       m += f('Fade shape', sel(c, 'sound.shape', [['even', 'Even (steady in dB)'], ['smooth', 'Smooth S-curve'], ['linear', 'Straight line']]));
       m += f('Duck others', rng(c, 'sound.duck', -40, 0, 1, 'duck'));
       m += f('Duck over', num(c, 'sound.duckTime', { min: 0, unit: 's' }) + '<span class="muted">down and back up</span>');
+      m += f('Fade out at end', num(c, 'sound.endFade', { min: 0, unit: 's' }) + '<span class="muted">0 = none; on the last play</span>');
       h += more('sound', 'More sound settings', m);
     }
     if (c.kind === 'video') h += visual(c, show);
@@ -648,20 +711,79 @@ const Inspector = (() => {
       const opts = [['', '(choose a cue)']].concat([...Model.walk(show.cues)].map(([x]) => x).filter(x => ['sound', 'video', 'group'].includes(x.kind) && x.id !== c.id).map(x => [x.id, (x.num ? x.num + ' ' : '') + Model.title(x, show)]));
       h += '<div class="sec"></div>' + f('Fade', sel(c, 'fade.target', opts));
       h += f('Duration', num(c, 'fade.duration', { min: 0, unit: 's' }));
+      h += f('Curve', sel(c, 'fade.shape', [['smooth', 'S-curve (smooth start and end)'], ['even', 'Even (steady in dB)'], ['linear', 'Straight line']]));
       h += f('', chk(c, 'fade.stop', 'Stop it when the fade ends'));
       if (!c.fade.stop) {
         h += f('', chk(c, 'fade.changeSound', 'Fade the sound to'));
         if (c.fade.changeSound) h += f('Level', rng(c, 'fade.db', -60, 10, 1, 'db'));
         h += f('', chk(c, 'fade.changePicture', 'Fade the picture to'));
         if (c.fade.changePicture) h += f('Opacity', rng(c, 'fade.opacity', 0, 1, 0.01, 'pct'));
+        h += f('', chk(c, 'fade.changeView', 'Move / zoom the picture to'));
+        if (c.fade.changeView) h += f('Zoom', pct(c, 'fade.zoom', 0.25, 4, 0.01)) + f('Across', rng(c, 'fade.x', -1, 1, 0.01, 'off')) + f('Down', rng(c, 'fade.y', -1, 1, 0.01, 'off'));
       }
     }
     if (c.kind === 'wait') h += '<div class="sec"></div>' + f('Wait for', num(c, 'wait.duration', { min: 0, unit: 's' }));
-    if (c.kind === 'group') h += `<p class="muted" style="margin-top:8px">Every cue inside starts together when this group fires. Use each one’s delay to stagger them. Drag cues onto the middle of the group row to put them in.</p>`;
+    if (c.kind === 'group') {
+      h += '<div class="sec"></div>' + f('Plays', sel(c, 'mode', [['all', 'Everything inside together'], ['playlist', 'One after another (playlist)'], ['random', 'One at random']]));
+      if (c.mode === 'playlist') h += f('', chk(c, 'shuffle', 'Shuffle') + ' ' + chk(c, 'loopList', 'Loop until stopped'));
+      h += `<p class="muted" style="margin-top:8px">${{
+        all: 'Every cue inside starts together when this group fires. Use each one’s delay to stagger them.',
+        playlist: 'Plays the cues inside in order, each when the one before is done.',
+        random: 'Plays one cue inside, picked at random. Each plays once before any repeats: good for a set of door slams or phone rings.'
+      }[c.mode || 'all']} Drag cues onto the middle of the group row to put them in.</p>`;
+    }
+    if (Model.control.includes(c.kind)) {
+      const opts = [['', '(choose a cue)']].concat([...Model.walk(show.cues)].map(([x]) => x).filter(x => x.id !== c.id).map(x => [x.id, (x.num ? x.num + ' ' : '') + Model.title(x, show)]));
+      h += '<div class="sec"></div>' + f('Target', sel(c, 'ctl.target', opts));
+      if (c.kind === 'stop') h += f('Fade out over', num(c, 'ctl.fade', { min: 0, unit: 's', nullable: true, ph: 'its own' }));
+      if (c.kind === 'arm') h += f('Does', sel(c, 'ctl.arm', [['true', 'Arm it'], ['false', 'Disarm it']], 'boolsel'));
+      h += `<p class="muted" style="margin-top:8px">${{
+        start: 'Starts the target without moving the standby. If the target is paused, it carries on instead.',
+        stop: 'Stops the target, fading over its own fade-out time unless you set one here.',
+        pause: 'Pauses the target where it is. A Start cue (or ▶ in Playing, or P) carries on.',
+        devamp: 'Leaves a loop: a looping sound plays on to the end of its file; a looping movie finishes the pass it’s on. Good for vamps.',
+        goto: 'Moves the standby to the target. Nothing plays until the next GO.',
+        arm: 'Arms or disarms the target. A disarmed cue does nothing when it fires, but what follows it still happens.'
+      }[c.kind]}</p>`;
+    }
+    if (c.kind === 'midi') {
+      const m = c.midi, outs = Midi.outputs();
+      h += '<div class="sec"></div>';
+      h += f('Send to', Midi.ready ? sel(c, 'midi.port', [['', 'Default (' + (Midi.prefs.out || outs[0]?.name || 'none') + ')']].concat(outs.map(o => [o.name, o.name]))) : '<button data-act="midiAllow">Allow MIDI</button>');
+      h += f('Message', sel(c, 'midi.type', [['pc', 'Program change (scene recall)'], ['cc', 'Controller (CC)'], ['note', 'Note on'], ['noteoff', 'Note off']]));
+      h += f('Channel', num(c, 'midi.channel', { min: 1, max: 16, step: 1 }));
+      h += f({ pc: 'Program', cc: 'Controller', note: 'Note', noteoff: 'Note' }[m.type], num(c, 'midi.a', { min: 0, max: 127, step: 1 }) + (m.type === 'pc' ? '<span class="muted">0–127 (some desks count from 1)</span>' : ''));
+      if (m.type === 'cc' || m.type === 'note') h += f(m.type === 'cc' ? 'Value' : 'Velocity', num(c, 'midi.b', { min: 0, max: 127, step: 1 }));
+      h += f('', '<button data-act="midiSettings">MIDI settings…</button>');
+    }
+    if (c.kind === 'mic') {
+      const m = c.mic;
+      h += '<div class="sec"></div>';
+      h += f('Input', `<select data-k="mic.device" data-t="str"><option value="">Computer’s default input</option>${micList.map(d => `<option value="${esc(d.deviceId)}" ${d.deviceId === m.device ? 'selected' : ''}>${esc(d.label || 'Input ' + d.deviceId.slice(0, 6))}</option>`).join('')}</select>${micList.some(d => d.label) ? '' : '<button data-act="micNames">Show names</button>'}`);
+      h += f('Level', rng(c, 'mic.db', -60, 10, 1, 'db'));
+      h += f('Speakers', sel(c, 'mic.route', [['both', 'Mains and monitors'], ['mains', 'Mains only'], ['mons', 'Monitors only']]));
+      h += f('Left / right', rng(c, 'mic.pan', -1, 1, 0.05, 'pan'));
+      h += f('Fade in', num(c, 'mic.fadeIn', { min: 0, unit: 's' })) + f('Fade out', num(c, 'mic.fadeOut', { min: 0, unit: 's' }) + '<span class="muted">when stopped</span>');
+      h += `<p class="muted" style="margin-top:8px">Live sound from a microphone or line input, through the speakers until stopped. Watch for feedback. Chrome asks once to use the microphone.</p>`;
+    }
 
     h += `<div class="acts"><button data-act="play">▶ Play this cue only</button><button data-act="dup">Duplicate</button><button data-act="up">↑</button><button data-act="down">↓</button>${top ? '' : '<button data-act="out">Out of group</button>'}<button data-act="del" class="danger">Delete</button></div></div>`;
     return h;
   }
+
+  /* Triggers: hotkey, MIDI, time of day */
+  let learning = null;
+  function triggers(c) {
+    let m = f('Hotkey', `<input data-hotkey value="${esc(c.hotkey ? Triggers.keyName(c.hotkey) : '')}" placeholder="click, then press a key" readonly style="width:150px">${c.hotkey ? '<button data-act="nokey">Clear</button>' : ''}`);
+    m += f('MIDI', `<b style="font-weight:500">${learning === c.id ? 'Waiting for MIDI…' : esc(Midi.describe(c.midiIn))}</b><button data-act="learn">${learning === c.id ? 'Cancel' : 'Learn'}</button>${c.midiIn ? '<button data-act="nomidi">Clear</button>' : ''}`);
+    m += f('Time of day', `<input type="time" step="1" data-k="clockAt" data-t="str" value="${esc(c.clockAt || '')}">${c.clockAt ? '<button data-act="noclock">Clear</button>' : ''}`);
+    m += f('If already playing', sel(c, 'second', [['nothing', 'Do nothing'], ['stop', 'Stop it'], ['restart', 'Start it again']]));
+    m += '<p class="muted">These start the cue without moving the standby, in Run or Edit mode.</p>';
+    return more('trig', 'Triggers' + (c.hotkey || c.midiIn || c.clockAt ? ' ●' : ''), m);
+  }
+  let micList = [];
+  const loadMics = () => Sound.inputs().then(l => { const was = JSON.stringify(micList.map(d => d.deviceId + d.label)); micList = l; if (JSON.stringify(l.map(d => d.deviceId + d.label)) !== was) UI.render(); });
+  setTimeout(loadMics, 500);
 
   function visual(c, show) {
     const v = c.visual;
@@ -677,6 +799,7 @@ const Inspector = (() => {
         if (v.duration) h += f('Length', `<span class="muted">${clock(v.duration)}</span>`);
         h += f('Start at', num(c, 'visual.start', { min: 0, unit: 's' })) + f('End at', num(c, 'visual.end', { min: 0, unit: 's', nullable: true, ph: 'end' }));
         h += f('Plays', num(c, 'visual.plays', { min: 0, step: 1 }) + '<span class="muted">0 = loop forever</span>');
+        h += f('Fade out at end', num(c, 'visual.endFade', { min: 0, unit: 's' }) + '<span class="muted">picture and sound</span>');
         h += f('At the end', sel(c, 'visual.atEnd', [['clear', 'Clear'], ['hold', 'Hold the last frame']]));
         h += f('Sound', chk(c, 'visual.playSound', 'Play the movie’s sound'));
         if (v.playSound) h += f('Level', rng(c, 'visual.db', -60, 10, 1, 'db')) + f('Speakers', sel(c, 'visual.route', [['mains', 'Mains only'], ['both', 'Mains and monitors'], ['mons', 'Monitors only']]));
@@ -727,7 +850,7 @@ const Inspector = (() => {
   }
 
   // Changing one of these redraws the inspector (other fields appear or go)
-  const RESHAPE = ['visual.drift.time', 'after', 'visual.content', 'visual.playSound', 'fade.stop', 'fade.changeSound', 'fade.changePicture', 'visual.spot.moveTime'];
+  const RESHAPE = ['mode', 'midi.type', 'fade.changeView', 'armed', 'visual.drift.time', 'after', 'visual.content', 'visual.playSound', 'fade.stop', 'fade.changeSound', 'fade.changePicture', 'visual.spot.moveTime'];
 
   function wire(root, c) {
     let snapped = false;
@@ -741,11 +864,16 @@ const Inspector = (() => {
         case 'nnum': v = el.value === '' ? null : parseFloat(el.value); if (v !== null && !isFinite(v)) return; break;
         case 'bool': v = el.checked; break;
         case 'int': v = parseInt(el.value, 10) || 0; break;
+        case 'boolsel': v = el.value === 'true'; break;
         default: v = el.value;
       }
       if (k === 'visual.surface' && v === '') v = null;
       if (k === 'fade.target' && v === '') v = null;
       if (k === 'clock' && v === '') v = null;
+      if (k === 'ctl.target' && v === '') v = null;
+      if (k === 'mic.device') c.mic.deviceName = v ? el.selectedOptions[0].textContent : '';
+      if (k === 'midi.channel') v = clamp(Math.round(v) || 1, 1, 16);
+      if (k === 'midi.a' || k === 'midi.b') v = clamp(Math.round(v) || 0, 0, 127);
       if (k.endsWith('plays')) v = Math.max(0, Math.round(v));
       set(c, k, v);
       if (el.dataset.fmt) el.nextElementSibling.textContent = fmtVal(v, el.dataset.fmt);
@@ -755,6 +883,19 @@ const Inspector = (() => {
     };
     root.addEventListener('input', e => { if (e.target.type !== 'checkbox' && e.target.tagName !== 'SELECT') onInput(e); });
     root.addEventListener('change', e => { if (e.target.type === 'checkbox' || e.target.tagName === 'SELECT') onInput(e); });
+    // Hotkey: click the box, press a key
+    root.addEventListener('keydown', e => {
+      const hk = e.target.closest('[data-hotkey]'); if (!hk) return;
+      if (e.key === 'Tab') return;
+      e.preventDefault(); e.stopPropagation();
+      if (e.key === 'Escape' || e.key === 'Backspace' || e.key === 'Delete') { UI.snapshot(); c.hotkey = ''; return UI.changed(true); }
+      if (e.metaKey || e.ctrlKey || e.altKey || e.key.length !== 1) return toast('Use a single letter, number or symbol key.');
+      const k = e.key.toLowerCase();
+      if (Triggers.RESERVED.has(k)) return toast(`${Triggers.keyName(k)} is already used by Standby AV. Pick another key.`);
+      const other = [...Model.walk(UI.show.cues)].map(([x]) => x).find(x => x.hotkey === k && x.id !== c.id);
+      UI.snapshot(); c.hotkey = k; UI.changed(true);
+      if (other) toast(`${Triggers.keyName(k)} also starts ${other.num || ''} ${Model.title(other, UI.show)}. Both will start.`, 4000);
+    }, true);
     root.addEventListener('toggle', e => {
       const d = e.target; if (!d.dataset?.sec) return;
       if (d.open) openSecs.add(d.dataset.sec); else openSecs.delete(d.dataset.sec);
@@ -771,6 +912,18 @@ const Inspector = (() => {
       if (a === 'down') return UI.nudge(c.id, 1);
       if (a === 'out') return UI.outOfGroup(c.id);
       if (a === 'nocolor') { UI.snapshot(); c.color = null; return UI.changed(true); }
+      if (a === 'nokey') { UI.snapshot(); c.hotkey = ''; return UI.changed(true); }
+      if (a === 'noclock') { UI.snapshot(); c.clockAt = ''; return UI.changed(true); }
+      if (a === 'nomidi') { UI.snapshot(); c.midiIn = null; return UI.changed(true); }
+      if (a === 'learn') {
+        if (learning === c.id) { learning = null; Midi.cancelLearn(); return UI.render(); }
+        learning = c.id;
+        Midi.learn(m => { learning = null; UI.snapshot(); c.midiIn = { type: m.type === 'noteoff' ? 'note' : m.type, channel: m.channel, a: m.a }; UI.changed(true); });
+        return UI.render();
+      }
+      if (a === 'midiAllow') return Midi.enable().then(() => UI.render());
+      if (a === 'midiSettings') return UI.openMidi();
+      if (a === 'micNames') return Sound.unlockNames().then(loadMics);
       if (a === 'centre') { UI.snapshot(); c.sound.pan = 0; liveApply(c, 'sound.pan'); return UI.changed(true); }
       if (a === 'resetview') { UI.snapshot(); Object.assign(c.visual, { zoom: 1, x: 0, y: 0, rotate: 0, flipH: false, flipV: false }); liveApply(c, 'visual.zoom'); return UI.changed(true); }
       if (a === 'resetlook') { UI.snapshot(); Object.assign(c.visual, { bright: 1, contrast: 1, sat: 1, tint: null }); return UI.changed(true); }
@@ -786,6 +939,8 @@ const Inspector = (() => {
       if (k === 'sound.db' && r.snd) Sound.fadeTo(r.snd, c.sound.db, 0.05);
       if (k === 'visual.db' && r.snd) Sound.fadeTo(r.snd, c.visual.db, 0.05);
       if (k === 'sound.pan' && r.snd) Sound.setPan(r.snd, c.sound.pan);
+      if (k === 'mic.pan' && r.snd) Sound.setPan(r.snd, c.mic.pan);
+      if (k === 'mic.db' && r.snd) Sound.fadeTo(r.snd, c.mic.db, 0.05);
       if ((k === 'sound.rate' || k === 'sound.pitch') && r.snd) Sound.setRate(r.snd, c.sound.rate, c.sound.pitch);
       if (k === 'sound.shape' && r.snd) r.snd.shape = c.sound.shape;
       if (k === 'visual.rate' && r.vis) {   // keep the movie where it is, carry on at the new speed

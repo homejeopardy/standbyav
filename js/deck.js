@@ -132,6 +132,7 @@ const Deck = (() => {
       case 'addSound': UI.addEmpty('sound'); break;
       case 'addPicture': UI.addEmpty('picture'); break;
       case 'save': saveToGitHub(); break;
+      case 'pause': Engine.togglePause(); break;
       case 'clockNext': Clock.next(); break;
       case 'clockReset': Clock.reset(); toast('Show clock reset', 2000); break;
       case 'stopAll': Engine.stopAll(true); break;

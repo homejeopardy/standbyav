@@ -75,7 +75,7 @@ const Projection = (() => {
       if (!sf || sf.id !== sfId) continue;
       if (v.content === 'media' && !r.vis.url) continue;
       out.push({ iid: r.iid, content: v.content, url: r.vis.url, isMovie: v.isMovie, pos: r.vis.pos ?? null,
-        playing: v.isMovie && !r.vis.ended, opacity: r.vis.opacity, fit: v.fit, text: v.text, textSize: v.textSize,
+        playing: v.isMovie && !r.vis.ended && !r.paused, opacity: r.vis.opacity, fit: v.fit, text: v.text, textSize: v.textSize,
         textColor: v.textColor, align: v.align, bg: v.bg, colour: v.colour, spot: r.vis.spot, soft: v.spot.soft,
         view: r.vis.view || { zoom: 1, x: 0, y: 0 }, rotate: v.rotate || 0, flipH: !!v.flipH, flipV: !!v.flipV,
         bright: v.bright ?? 1, contrast: v.contrast ?? 1, sat: v.sat ?? 1, tint: v.tint, tintAmt: v.tintAmt ?? 0.4, rate: v.rate || 1 });

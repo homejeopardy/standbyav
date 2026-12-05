@@ -11,9 +11,20 @@ const Model = {
     group: { label: 'Group', icon: '▣' },
     fade: { label: 'Fade', icon: '↘' },
     wait: { label: 'Wait', icon: '⧗' },
-    memo: { label: 'Memo', icon: '✎' }
+    memo: { label: 'Memo', icon: '✎' },
+    mic: { label: 'Mic', icon: '◎' },
+    midi: { label: 'MIDI', icon: '⌁' },
+    start: { label: 'Start', icon: '▷' },
+    stop: { label: 'Stop', icon: '◻' },
+    pause: { label: 'Pause', icon: '❙❙' },
+    devamp: { label: 'Devamp', icon: '↷' },
+    goto: { label: 'Go to', icon: '➔' },
+    arm: { label: 'Arm', icon: '◉' }
   },
-  colors: { sound: '#6F9BC4', video: '#C2569C', group: '#7FA889', fade: '#5BB0B5', wait: '#8E8C86', memo: '#8E8C86' },
+  colors: { sound: '#6F9BC4', video: '#C2569C', group: '#7FA889', fade: '#5BB0B5', wait: '#8E8C86', memo: '#8E8C86',
+    mic: '#5F86C9', midi: '#D9A441', start: '#9B86C9', stop: '#9B86C9', pause: '#9B86C9', devamp: '#9B86C9', goto: '#9B86C9', arm: '#9B86C9' },
+  /** Cues that act on another cue (QLab calls them transport cues). */
+  control: ['start', 'stop', 'pause', 'devamp', 'goto', 'arm'],
 
   newShow(name) {
     return { id: uid(), name: name || 'Untitled show', modified: Date.now(), version: 1, cues: [],
@@ -34,12 +45,17 @@ const Model = {
     return o ? o.name + ' · ' + sf.name : sf.name;
   },
   newCue(kind, num) {
-    const c = { id: uid(), kind, num: num || '', name: '', delay: 0, after: 'go', autoTime: 0, notes: '', color: null, flag: false };
+    const c = { id: uid(), kind, num: num || '', name: '', delay: 0, after: 'go', autoTime: 0, notes: '', color: null, flag: false,
+      armed: true, hotkey: '', midiIn: null, clockAt: '', second: 'nothing' };
     if (kind === 'sound') c.sound = { file: null, fileName: '', duration: null, db: 0, fadeIn: 0, fadeOut: 0, start: 0, end: null, plays: 1, route: 'both',
-      pan: 0, rate: 1, pitch: true, duck: 0, duckTime: 1, shape: 'even' };
+      pan: 0, rate: 1, pitch: true, duck: 0, duckTime: 1, shape: 'even', endFade: 0 };
     if (kind === 'video') c.visual = Model.newVisual('media');
-    if (kind === 'group') c.children = [];
-    if (kind === 'fade') c.fade = { target: null, changeSound: true, db: SILENCE_DB, changePicture: false, opacity: 0, duration: 3, stop: true };
+    if (kind === 'group') { c.children = []; c.mode = 'all'; c.shuffle = false; c.loopList = false; }
+    if (kind === 'fade') c.fade = { target: null, changeSound: true, db: SILENCE_DB, changePicture: false, opacity: 0, duration: 3, stop: true,
+      shape: 'even', changeView: false, zoom: 1, x: 0, y: 0 };
+    if (Model.control.includes(kind)) c.ctl = { target: null, fade: null, arm: true };
+    if (kind === 'midi') c.midi = { port: '', type: 'pc', channel: 1, a: 0, b: 100 };
+    if (kind === 'mic') c.mic = { device: '', deviceName: '', db: 0, route: 'both', pan: 0, fadeIn: 0, fadeOut: 1 };
     if (kind === 'wait') c.wait = { duration: 5 };
     return c;
   },
@@ -50,7 +66,7 @@ const Model = {
       colour: '#000000', spot: { x: 0.5, y: 0.5, size: 0.25, soft: 0.5, toX: null, toY: null, toSize: null, moveTime: 0 },
       opacity: 1, fadeIn: content === 'media' ? 0 : 1, fadeOut: 1, clearAfter: 0,
       zoom: 1, x: 0, y: 0, drift: { time: 0, zoom: null, x: null, y: null }, replace: false,
-      rotate: 0, flipH: false, flipV: false, bright: 1, contrast: 1, sat: 1, tint: null, tintAmt: 0.4, rate: 1 };
+      rotate: 0, flipH: false, flipV: false, bright: 1, contrast: 1, sat: 1, tint: null, tintAmt: 0.4, rate: 1, endFade: 0 };
   },
   /** Every cue, depth first, with its parent. */
   *walk(list, parent = null) {
@@ -75,7 +91,14 @@ const Model = {
       return 'Fade ' + (t ? (t.num ? t.num + ' ' : '') + Model.title(t, show) : '(no target)');
     }
     if (c.kind === 'wait') return 'Wait ' + short(c.wait.duration);
-    if (c.kind === 'group') return 'Group';
+    if (c.kind === 'group') return { all: 'Group', playlist: 'Playlist', random: 'Random' }[c.mode] || 'Group';
+    if (Model.control.includes(c.kind)) {
+      const t = show && c.ctl.target && Model.find(show, c.ctl.target);
+      const verb = c.kind === 'arm' ? (c.ctl.arm ? 'Arm' : 'Disarm') : Model.kinds[c.kind].label;
+      return verb + ' ' + (t ? (t.num ? t.num + ' ' : '') + Model.title(t, show) : '(no target)');
+    }
+    if (c.kind === 'midi') return 'MIDI ' + Midi.describe(c.midi);
+    if (c.kind === 'mic') return 'Mic' + (c.mic.deviceName ? ': ' + c.mic.deviceName : '');
     return 'Memo';
   },
   /** Length for the list's Length column, or a word. */
@@ -95,6 +118,8 @@ const Model = {
     }
     if (c.kind === 'fade') return c.fade.duration;
     if (c.kind === 'wait') return c.wait.duration;
+    if (c.kind === 'stop' && c.ctl.fade > 0) return c.ctl.fade;
+    if (c.kind === 'mic') return 'live';
     return null;
   },
   /** Fills in anything an older or hand-edited show is missing. */
@@ -113,7 +138,9 @@ const Model = {
     }
     for (const [c] of Model.walk(show.cues || [])) {
       const base = Model.newCue(c.kind);
-      for (const k of ['sound', 'fade', 'wait']) if (base[k]) c[k] = Object.assign(base[k], c[k] || {});
+      for (const k of ['sound', 'fade', 'wait', 'ctl', 'midi', 'mic']) if (base[k]) c[k] = Object.assign(base[k], c[k] || {});
+      for (const k of ['armed', 'hotkey', 'midiIn', 'clockAt', 'second']) if (c[k] === undefined) c[k] = base[k];
+      if (c.kind === 'group') for (const k of ['mode', 'shuffle', 'loopList']) if (c[k] === undefined) c[k] = base[k];
       if (c.kind === 'video') {
         const v = Object.assign(Model.newVisual(c.visual?.content || 'media'), c.visual || {});
         v.spot = Object.assign(Model.newVisual('spot').spot, v.spot || {});
@@ -138,6 +165,8 @@ const Engine = (() => {
   const listeners = new Set();
   const emit = () => listeners.forEach(f => f());
   let prepared = new Map();     // cue id -> prepared sound handle
+  let loadAt = 0;               // "load to time": GO starts the standby cue this many seconds in
+  const played = new Map();     // random groups: group id -> child ids already played this round
 
   function top(id) { return show.cues.findIndex(c => c.id === id); }
   function nextTop(id) { const i = top(id); return i >= 0 && show.cues[i + 1] ? show.cues[i + 1].id : null; }
@@ -157,7 +186,8 @@ const Engine = (() => {
     const c = standby && Model.find(show, standby);
     if (!c) return;
     standby = nextTop(c.id);
-    fire(c, null, true);
+    const at = loadAt; loadAt = 0;
+    fire(c, null, true, at);
     prepareUpcoming();
     emit();
   }
@@ -170,36 +200,154 @@ const Engine = (() => {
     emit();
   }
 
-  function fire(c, parent, isTop) {
+  /** offset: seconds into the cue to start from (load to time). It eats the delay first. */
+  function fire(c, parent, isTop, offset = 0) {
+    const wait = (c.delay || 0) - offset;
     const r = { iid: uid(), cue: c, parent, top: isTop, children: [], goAt: now(),
-      startAt: now() + (c.delay || 0) * 1000, state: 'delay', done: false, alive: true };
+      startAt: now() + Math.max(0, wait) * 1000, lead: Math.max(0, -wait), state: 'delay', done: false, alive: true };
     runs.push(r);
     if (parent) parent.children.push(r);
-    if (!(c.delay > 0)) start(r);
+    if (!(wait > 0)) start(r);
     return r;
   }
 
   function start(r) {
     const c = r.cue;
     r.state = 'run';
-    r.t0 = now();
+    r.t0 = now() - (r.lead || 0) * 1000;
     if (r.top && c.clock) Clock.startSection(c.clock);
     if (r.top && !rehearsal) {
       const nx = nextTop(c.id);
-      if (c.after === 'auto' && nx) follows.push({ at: r.t0 + (c.autoTime || 0) * 1000, expect: nx });
+      if (c.after === 'auto' && nx) follows.push({ at: r.t0 + (c.autoTime || 0) * 1000, expect: nx, src: r.iid });
       if (c.after === 'follow' && nx) r.followOnDone = nx;
     }
+    // A disarmed cue does nothing, but what it continues into still happens
+    if (c.armed === false) { finish(r); retire(r); return; }
     switch (c.kind) {
       case 'sound': startSound(r); break;
       case 'video': startVisual(r); break;
-      case 'group':
-        if (!c.children.length) finish(r);
-        else c.children.forEach(ch => fire(ch, r, false));
-        break;
+      case 'group': startGroup(r); break;
       case 'fade': startFade(r); break;
       case 'wait': break;
-      default: finish(r);
+      case 'mic': startMic(r); break;
+      case 'midi':
+        Midi.send(c.midi, c.midi.port).then(ok => { if (!ok) { r.error = 'no MIDI output'; emit(); } });
+        finish(r); retire(r); break;
+      default:
+        if (Model.control.includes(c.kind)) { control(r); finish(r); retire(r); }
+        else { finish(r); retire(r); }
     }
+  }
+
+  /* ---------- groups ----------
+     all: every cue inside starts together (QLab's timeline).
+     playlist: one after another, each when the one before is done; can shuffle and loop.
+     random: one cue inside, at random, each played once before any repeats. */
+  function startGroup(r) {
+    const c = r.cue, kids = c.children.filter(ch => ch.armed !== false);
+    if (!kids.length) { finish(r); retire(r); return; }
+    if (c.mode === 'random') {
+      let done = played.get(c.id) || new Set();
+      let pool = kids.filter(ch => !done.has(ch.id));
+      if (!pool.length) { done = new Set(); pool = kids.filter(ch => kids.length < 2 || ch.id !== done.last); }
+      const pick = pool[Math.floor(Math.random() * pool.length)];
+      done.add(pick.id); done.last = pick.id; played.set(c.id, done);
+      fire(pick, r, false, r.lead);
+    } else if (c.mode === 'playlist') {
+      r.order = c.shuffle ? shuffle(kids) : kids; r.pi = 0; r.cycleT0 = now();
+      fire(r.order[0], r, false, r.lead);
+    } else kids.forEach(ch => fire(ch, r, false, r.lead));
+  }
+  function shuffle(a) { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+  function nextInPlaylist(p) {
+    if (p.stopping || !p.alive) return;
+    p.pi++;
+    if (p.pi >= p.order.length) {
+      // loop round again, unless the whole list went by at once (missing files would spin)
+      if (!p.cue.loopList || now() - p.cycleT0 < 300) { finish(p); return; }
+      p.order = p.cue.shuffle ? shuffle(p.order) : p.order; p.pi = 0; p.cycleT0 = now();
+    }
+    fire(p.order[p.pi], p, false);
+  }
+
+  /* ---------- cues that act on other cues ---------- */
+  function topOf(id) { let c = Model.find(show, id), p; while (c && (p = Model.parentOf(show, c.id))) c = p; return c; }
+  function control(r) {
+    const c = r.cue, t = c.ctl.target && Model.find(show, c.ctl.target);
+    if (!t) { r.error = 'no target'; return; }
+    const of = runs.filter(x => x.alive && x.cue.id === t.id);
+    switch (c.kind) {
+      case 'start': {
+        const paused = of.filter(x => x.paused);
+        if (paused.length) paused.forEach(resumeRun); else fire(t, null, false);
+        break;
+      }
+      case 'stop': of.filter(x => !x.stopping).forEach(x => stop(x, c.ctl.fade ?? undefined)); break;
+      case 'pause': of.forEach(pauseRun); break;
+      case 'devamp': runs.filter(x => x.alive && (x.cue.id === t.id || ancestorIs(x, t.id))).forEach(devamp); break;
+      case 'goto': { const tp = topOf(t.id); if (tp) { standby = tp.id; loadAt = 0; prepareUpcoming(); } break; }
+      case 'arm': t.armed = !!c.ctl.arm; if (typeof UI !== 'undefined') UI.changed(false); break;
+    }
+  }
+  /** Leave the loop: a looping sound plays on to the end of its file; a looping movie ends after this pass. */
+  function devamp(r) {
+    r.devamp = true;
+    if (r.snd?.el && r.cue.kind === 'sound') r.snd.el.loop = false;
+    if (r.vis && r.cue.visual.isMovie && r.vis.devampK == null) r.vis.devampK = moviePos(r).k;
+  }
+
+  /* ---------- pause ---------- */
+  function pauseRun(r) {
+    if (!r.alive || r.paused || r.stopping) return;
+    r.paused = true; r.pausedAt = now();
+    if (r.snd?.el) r.snd.el.pause();
+    if (r.snd?.live) Sound.fadeTo(r.snd, SILENCE_DB, 0.05);
+    r.children.forEach(pauseRun);
+    emit();
+  }
+  function resumeRun(r) {
+    if (!r.paused) return;
+    const d = now() - r.pausedAt;
+    r.paused = false;
+    for (const k of ['t0', 'startAt', 'goAt', 'fadeEnd']) if (r[k] != null) r[k] += d;
+    if (r.vis) { r.vis.mediaT0 += d; for (const k of ['fade', 'drift', 'move', 'viewFade']) if (r.vis[k]) r.vis[k].t0 += d; }
+    for (const f of follows) if (f.src === r.iid) f.at += d;
+    if (r.snd?.el && !r.vis?.ended) r.snd.el.play().catch(() => { });
+    if (r.snd?.live) Sound.fadeTo(r.snd, r.cue.mic.db, 0.05);
+    r.children.forEach(resumeRun);
+    emit();
+  }
+  const anyRunning = () => runs.some(r => r.alive && !r.paused && !r.stopping);
+  function pauseAll() { runs.filter(r => r.alive && !r.parent).forEach(pauseRun); }
+  function resumeAll() { runs.filter(r => r.alive && !r.parent && r.paused).forEach(resumeRun); }
+  /** P: pause everything, or carry on if everything is paused. */
+  function togglePause() { if (anyRunning()) pauseAll(); else resumeAll(); }
+
+  /* ---------- triggers (hotkey, MIDI, time of day) ---------- */
+  async function trigger(id) {
+    const c = show && Model.find(show, id); if (!c) return;
+    const live = runs.filter(x => x.alive && x.cue.id === id && !x.stopping);
+    if (live.length) {
+      const sec = c.second || 'nothing';
+      if (sec === 'nothing') return;
+      if (sec === 'stop') { live.forEach(x => stop(x)); return; }
+      if (sec === 'restart') live.forEach(x => stop(x, 0.05));
+    }
+    await Sound.ensure();
+    fire(c, null, false);
+    emit();
+  }
+
+  /* ---------- live input ---------- */
+  async function startMic(r) {
+    const m = r.cue.mic;
+    await Sound.ensure();
+    try {
+      const h = await Sound.prepareMic(m.device);
+      if (!r.alive || r.stopping) { Sound.stop(h); return; }
+      r.snd = Sound.play(h, { db: m.db, fadeIn: r.lead ? 0 : m.fadeIn, route: m.route, pan: m.pan });
+    } catch (e) { r.error = 'microphone not allowed'; finish(r); retire(r); }
+    emit();
   }
 
   /** The cue's own job is over (for follows and groups). It may still be on screen. */
@@ -207,7 +355,9 @@ const Engine = (() => {
     if (r.done) return;
     r.done = true;
     if (r.followOnDone && standby === r.followOnDone && !rehearsal) go();
-    if (r.parent && r.parent.children.every(ch => ch.done)) finish(r.parent);
+    const p = r.parent;
+    if (p && p.cue.kind === 'group' && p.cue.mode === 'playlist') nextInPlaylist(p);
+    else if (p && p.children.every(ch => ch.done)) finish(p);
     emit();
   }
   /** Gone completely: no sound, no picture. */
@@ -234,15 +384,20 @@ const Engine = (() => {
     let h = prepared.get(r.cue.id);
     if (h && h.url === url && !h.used) { h.used = true; prepared.delete(r.cue.id); }
     else h = Sound.prepare(url);
-    const { wholeLoop } = soundOpts(s);
-    r.snd = Sound.play(h, { db: s.db, fadeIn: s.fadeIn, route: s.route, start: s.start || 0, loop: wholeLoop && s.plays === 0,
+    const { wholeLoop, len } = soundOpts(s);
+    // Load to time: start part-way in (counting the plays already gone by)
+    let into = (r.lead || 0) * (s.rate || 1), k = 0;
+    if (into > 0 && isFinite(len) && len > 0) { k = Math.floor(into / len); into -= k * len; if (s.plays !== 0 && k >= s.plays) { Sound.stop(h); finish(r); retire(r); return; } }
+    if (!r.alive) return;
+    r.snd = Sound.play(h, { db: s.db, fadeIn: r.lead > 0 ? 0 : s.fadeIn, route: s.route, start: (s.start || 0) + into, loop: wholeLoop && s.plays === 0,
       pan: s.pan, rate: s.rate, pitch: s.pitch, shape: s.shape });
-    r.playIndex = 0;
+    if (r.paused) r.snd.el.pause();
+    r.playIndex = k;
     r.snd.el.addEventListener('ended', () => {
       if (r.stopping || !r.alive) return;
       // A file with no end point and a play count: ended events count the plays.
       r.playIndex++;
-      if (s.plays === 0 || r.playIndex < s.plays) { r.snd.el.currentTime = s.start || 0; r.snd.el.play(); }
+      if (!r.devamp && (s.plays === 0 || r.playIndex < s.plays)) { r.snd.el.currentTime = s.start || 0; r.snd.el.play(); }
       else endSound(r);
     });
   }
@@ -252,10 +407,16 @@ const Engine = (() => {
   function tickSound(r) {
     const s = r.cue.sound, el = r.snd?.el;
     if (!el || r.stopping) return;
-    if (s.end != null && el.currentTime >= s.end) {
+    if (s.end != null && el.currentTime >= s.end && !r.devamp) {
       r.playIndex++;
       if (s.plays === 0 || r.playIndex < s.plays) el.currentTime = s.start || 0;
-      else endSound(r);
+      else { endSound(r); return; }
+    }
+    // Fade out at the end: on the last time through, start fading this long before it finishes
+    if (s.endFade > 0 && !r.endFading && (r.devamp || (s.plays !== 0 && r.playIndex >= s.plays - 1))) {
+      const endPos = r.devamp ? (s.duration ?? el.duration) : (s.end ?? s.duration ?? el.duration);
+      const left = (endPos - el.currentTime) / (el.playbackRate || 1);
+      if (isFinite(left) && left <= s.endFade) { r.endFading = true; Sound.fadeTo(r.snd, SILENCE_DB, Math.max(0.05, left), 'smooth'); }
     }
   }
 
@@ -263,10 +424,11 @@ const Engine = (() => {
 
   async function startVisual(r) {
     const v = r.cue.visual;
-    r.vis = { opacity: 0, fade: { from: 0, to: v.opacity, t0: now(), dur: (v.fadeIn || 0) * 1000 }, mediaT0: now(), wraps: 0, rate: v.rate || 1,
+    const lead = (r.lead || 0) * 1000;
+    r.vis = { opacity: 0, fade: { from: 0, to: v.opacity, t0: now() - lead, dur: (v.fadeIn || 0) * 1000 }, mediaT0: now() - lead, wraps: 0, rate: v.rate || 1,
       view: { zoom: v.zoom ?? 1, x: v.x || 0, y: v.y || 0 } };
     const d = v.drift;
-    if (d && d.time > 0 && (d.zoom != null || d.x != null || d.y != null)) r.vis.drift = { t0: now(), dur: d.time * 1000 };
+    if (d && d.time > 0 && (d.zoom != null || d.x != null || d.y != null)) r.vis.drift = { t0: now() - lead, dur: d.time * 1000 };
     // Replaces the picture in its box: whatever else is up on the same box fades out as this fades in
     if (v.replace) {
       const sf = Projection.surfaceOf(v);
@@ -293,7 +455,7 @@ const Engine = (() => {
     const len = Math.max(0.05, (v.end ?? v.duration ?? 1e9) - (v.start || 0));
     const el = (now() - r.vis.mediaT0) / 1000 * (v.rate || 1);
     const k = Math.floor(el / len);
-    if (v.plays !== 0 && k >= v.plays) return { pos: (v.end ?? v.duration ?? 0), ended: true, k };
+    if ((v.plays !== 0 && k >= v.plays) || (r.vis.devampK != null && k > r.vis.devampK)) return { pos: (v.end ?? v.duration ?? 0), ended: true, k };
     return { pos: (v.start || 0) + (el - k * len), ended: false, k };
   }
 
@@ -303,8 +465,13 @@ const Engine = (() => {
     const f = vis.fade;
     if (f) {
       const k = f.dur > 0 ? clamp((now() - f.t0) / f.dur, 0, 1) : 1;
-      vis.opacity = f.from + (f.to - f.from) * k;
+      vis.opacity = f.from + (f.to - f.from) * ease(k, f.shape);
       if (k >= 1) { vis.fade = null; if (f.thenStop) { if (r.snd) Sound.stop(r.snd); retire(r); return; } }
+    }
+    if (vis.viewFade) {   // a fade cue moving or zooming the picture
+      const g = vis.viewFade, k = g.dur > 0 ? clamp((now() - g.t0) / g.dur, 0, 1) : 1, e = ease(k, g.shape);
+      vis.view = { zoom: g.from.zoom + (g.to.zoom - g.from.zoom) * e, x: g.from.x + (g.to.x - g.from.x) * e, y: g.from.y + (g.to.y - g.from.y) * e };
+      if (k >= 1) vis.viewFade = null;
     }
     if (vis.drift) {   // slow zoom: straight and steady, like a rostrum camera
       const k = clamp((now() - vis.drift.t0) / vis.drift.dur, 0, 1), d = v.drift;
@@ -323,6 +490,16 @@ const Engine = (() => {
       vis.pos = m.pos;
       if (m.k !== vis.wraps && !m.ended) { vis.wraps = m.k; if (r.snd) r.snd.el.currentTime = m.pos; }
       else if (r.snd && !r.stopping && Math.abs(r.snd.el.currentTime - m.pos) > 0.3 && !r.snd.el.seeking) r.snd.el.currentTime = m.pos;
+      if (v.endFade > 0 && !vis.endFading && !r.stopping && (v.plays !== 0 || vis.devampK != null)) {
+        const len = Math.max(0.05, (v.end ?? v.duration ?? 1e9) - (v.start || 0));
+        const passes = vis.devampK != null ? vis.devampK + 1 : v.plays;
+        const left = (len * passes - (now() - vis.mediaT0) / 1000 * (v.rate || 1)) / (v.rate || 1);
+        if (left <= v.endFade) {
+          vis.endFading = true;
+          vis.fade = { from: vis.opacity, to: 0, t0: now(), dur: Math.max(0.05, left) * 1000 };
+          if (r.snd) Sound.fadeTo(r.snd, SILENCE_DB, Math.max(0.05, left), 'smooth');
+        }
+      }
       if (m.ended) {
         vis.ended = true; vis.pos = m.pos;
         if (r.snd) { Sound.stop(r.snd); r.snd = null; }
@@ -336,18 +513,21 @@ const Engine = (() => {
   /* ---------- fades ---------- */
 
   function targets(id) {
-    return runs.filter(x => x.alive && !x.stopping && (x.cue.id === id || ancestorIs(x, id)) && (x.cue.kind === 'sound' || x.cue.kind === 'video'));
+    return runs.filter(x => x.alive && !x.stopping && (x.cue.id === id || ancestorIs(x, id)) && ['sound', 'video', 'mic'].includes(x.cue.kind));
   }
+  const ease = (k, shape) => shape === 'smooth' ? (1 - Math.cos(Math.PI * k)) / 2 : k;
   function ancestorIs(r, id) { for (let p = r.parent; p; p = p.parent) if (p.cue.id === id) return true; return false; }
 
   function startFade(r) {
     const f = r.cue.fade, d = f.duration || 0;
     for (const t of targets(f.target)) {
-      if (t.cue.kind === 'sound' || (t.snd && f.changeSound)) {
-        if (f.changeSound || f.stop) Sound.fadeTo(t.snd, f.stop ? SILENCE_DB : f.db, d);
-      }
+      if (t.snd && (f.changeSound || f.stop)) Sound.fadeTo(t.snd, f.stop ? SILENCE_DB : f.db, d, f.shape);
       if (t.vis && (f.changePicture || f.stop)) {
-        t.vis.fade = { from: t.vis.opacity, to: f.stop ? 0 : f.opacity, t0: now(), dur: d * 1000 };
+        t.vis.fade = { from: t.vis.opacity, to: f.stop ? 0 : f.opacity, t0: now(), dur: d * 1000, shape: f.shape };
+      }
+      if (t.vis && f.changeView && !f.stop) {
+        t.vis.drift = null;
+        t.vis.viewFade = { from: Object.assign({}, t.vis.view), to: { zoom: f.zoom ?? 1, x: f.x || 0, y: f.y || 0 }, t0: now(), dur: d * 1000, shape: f.shape };
       }
       if (f.stop) {
         t.stopping = true;
@@ -362,10 +542,11 @@ const Engine = (() => {
   /** Stops one running cue, using its own fade-out time unless one is given. */
   function stop(r, sec) {
     if (!r.alive || r.stopping) return;
+    if (r.paused) resumeRun(r);
     if (r.state === 'delay') { retire(r); return; }
     r.stopping = true;
     if (r.cue.kind === 'group') { r.children.forEach(ch => stop(ch, sec)); retire(r); return; }
-    const own = r.cue.kind === 'sound' ? r.cue.sound.fadeOut : r.cue.kind === 'video' ? r.cue.visual.fadeOut : 0;
+    const own = r.cue.kind === 'sound' ? r.cue.sound.fadeOut : r.cue.kind === 'video' ? r.cue.visual.fadeOut : r.cue.kind === 'mic' ? r.cue.mic.fadeOut : 0;
     const t = sec ?? own ?? 0;
     if (r.snd) Sound.fadeTo(r.snd, SILENCE_DB, t);
     if (r.vis) r.vis.fade = { from: r.vis.opacity, to: 0, t0: now(), dur: t * 1000, thenStop: true };
@@ -387,7 +568,7 @@ const Engine = (() => {
     lastPanic = now();
     if (hard) { stopAll(true); return; }
     const t = show?.settings.panicTime ?? 0.5;
-    runs.filter(r => r.alive && !r.parent).forEach(r => { r.stopping = false; stop(r, t); });
+    runs.filter(r => r.alive && !r.parent).forEach(r => { if (r.paused) resumeRun(r); r.stopping = false; stop(r, t); });
   }
 
   function stopAll(instant) {
@@ -403,7 +584,7 @@ const Engine = (() => {
     if (!show) return;
     const t = now();
     for (const r of [...runs]) {
-      if (!r.alive) continue;
+      if (!r.alive || r.paused) continue;
       if (r.state === 'delay' && t >= r.startAt) start(r);
       if (r.state !== 'run') continue;
       if (r.cue.kind === 'sound') tickSound(r);
@@ -451,8 +632,10 @@ const Engine = (() => {
   /** Seconds a run has been playing, and its length if known. */
   function timing(r) {
     const c = r.cue;
-    if (r.state === 'delay') return { elapsed: (now() - r.goAt) / 1000, total: c.delay, label: 'delay' };
-    const el = (now() - r.t0) / 1000;
+    const t = r.paused ? r.pausedAt : now();
+    if (r.state === 'delay') return { elapsed: (t - r.goAt) / 1000, total: c.delay, label: 'delay', paused: r.paused };
+    const el = (t - r.t0) / 1000;
+    if (c.kind === 'mic') return { elapsed: el, live: true, paused: r.paused };
     if (c.kind === 'sound') {
       const s = c.sound;
       if (s.duration == null) return { elapsed: el };
@@ -472,11 +655,15 @@ const Engine = (() => {
 
   return {
     load, go, playOnly, stop, fadeAll, panic, stopAll, timing, prepareUpcoming,
+    pauseRun, resumeRun, pauseAll, resumeAll, togglePause, trigger, devamp,
+    get anyPaused() { return runs.some(r => r.alive && r.paused); },
+    /** Load to time: seconds into the standby cue that the next GO starts from. */
+    get loadAt() { return loadAt; }, set loadAt(v) { loadAt = Math.max(0, +v || 0); emit(); },
     /** Seconds until the cue standing by starts by itself (an auto-follow), or null. */
     get autoIn() { const f = follows.find(x => x.expect === standby); return f ? Math.max(0, (f.at - now()) / 1000) : null; },
     get show() { return show; },
     get standby() { return standby; },
-    set standby(id) { standby = id; prepareUpcoming(); emit(); },
+    set standby(id) { if (id !== standby) loadAt = 0; standby = id; prepareUpcoming(); emit(); },
     get runs() { return runs; },
     get rehearsal() { return rehearsal; },
     set rehearsal(v) { rehearsal = v; if (v) follows = []; emit(); },
