@@ -852,7 +852,7 @@ const Inspector = (() => {
     m += f('MIDI', `<b style="font-weight:500">${learning === c.id ? 'Waiting for MIDI…' : esc(Midi.describe(c.midiIn))}</b><button data-act="learn">${learning === c.id ? 'Cancel' : 'Learn'}</button>${c.midiIn ? '<button data-act="nomidi">Clear</button>' : ''}`);
     m += f('Time of day', `<input type="time" step="1" data-k="clockAt" data-t="str" value="${esc(c.clockAt || '')}">${c.clockAt ? '<button data-act="noclock">Clear</button>' : ''}`);
     m += f('If already playing', sel(c, 'second', [['nothing', 'Do nothing'], ['stop', 'Stop it'], ['restart', 'Start it again']]));
-    m += '<p class="muted">These start the cue without moving the standby, in Run or Edit mode.</p>';
+    m += '<p class="muted">These start the cue without moving the standby, in Show or Edit mode.</p>';
     return more('trig', 'Triggers' + (c.hotkey || c.midiIn || c.clockAt ? ' •' : ''), m);
   }
   let camList = [];
