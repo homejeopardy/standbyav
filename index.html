@@ -6,7 +6,7 @@
 <title>Standby AV</title>
 <meta name="theme-color" content="#1C1D20">
 <link rel="icon" href="icon.svg">
-<link rel="stylesheet" href="css/app.css?v=7">
+<link rel="stylesheet" href="css/app.css?v=8">
 </head>
 <body>
 
@@ -31,34 +31,49 @@
 </div>
 
 <div id="app" hidden>
+  <!-- GO bar: the GO button, what's standing by and its notes, and the stop buttons -->
+  <section class="gobar">
+    <button id="go" title="GO (space bar)">GO</button>
+    <div class="sb">
+      <div class="sblab">STANDING BY</div>
+      <div class="sbname" id="sbName"></div>
+      <div class="note" id="sbNote" hidden></div>
+      <div id="banners"></div>
+    </div>
+    <div class="gotools">
+      <button id="loadBtn" title="Start the standby cue part-way in (T)">Load to time…</button>
+      <button id="pauseBtn" title="Pause or carry on with everything (P)">Pause all <kbd>P</kbd></button>
+      <button id="fadeAllBtn" title="Fade out everything (F)">Fade Out All</button>
+      <button id="panicBtn" title="Esc · twice = instant">Panic <kbd>Esc</kbd></button>
+    </div>
+  </section>
+  <!-- toolbar: a button per cue type, then the show's tools -->
   <header class="bar">
     <button id="homeBtn" title="All shows">◧</button>
-    <input id="showName" aria-label="Show name">
-    <div class="seg" role="group" aria-label="Mode"><button id="runMode" class="on">Run</button><button id="editMode">Edit</button></div>
-    <div class="menu" id="addMenu">
-      <button id="addBtn">+ Add ▾</button>
-      <div class="pop" hidden>
-        <button data-add="sound">Sound… <kbd>1</kbd></button>
-        <button data-add="video-media">Video or picture… <kbd>2</kbd></button>
-        <button data-add="video-text">Text <kbd>3</kbd></button>
-        <button data-add="video-colour">Black or colour <kbd>4</kbd></button>
-        <button data-add="video-spot">Spotlight <kbd>5</kbd></button>
-        <button data-add="video-camera">Camera (live video)</button>
-        <hr>
-        <button data-add="group">Group <kbd>6</kbd></button>
-        <button data-add="fade">Fade <kbd>7</kbd></button>
-        <button data-add="wait">Wait <kbd>8</kbd></button>
-        <button data-add="memo">Memo <kbd>9</kbd></button>
-        <hr>
-        <button data-add="mic">Mic (live input)</button>
-        <button data-add="midi">MIDI message</button>
-        <hr>
-        <button data-add="start">Start a cue</button>
-        <button data-add="stop">Stop a cue</button>
-        <button data-add="pause">Pause a cue</button>
-        <button data-add="devamp">Devamp (leave a loop)</button>
-        <button data-add="goto">Go to (move standby)</button>
-        <button data-add="arm">Arm / disarm a cue</button>
+    <div class="cuebar" id="addMenu" role="toolbar" aria-label="Add a cue">
+      <div class="pop">
+        <button data-add="group" title="Group (6)"><i>▣</i>Group</button>
+        <span class="sepv"></span>
+        <button data-add="sound" title="Sound (1)"><i>♪</i>Sound</button>
+        <button data-add="mic" title="Mic: live input"><i>◎</i>Mic</button>
+        <span class="sepv"></span>
+        <button data-add="video-media" title="Video or picture (2)"><i>▶</i>Video</button>
+        <button data-add="video-camera" title="Camera: live video"><i>◉</i>Camera</button>
+        <button data-add="video-text" title="Text (3)"><i>T</i>Text</button>
+        <button data-add="video-colour" title="Black or colour (4)"><i>■</i>Colour</button>
+        <button data-add="video-spot" title="Spotlight (5)"><i>◍</i>Spot</button>
+        <span class="sepv"></span>
+        <button data-add="fade" title="Fade (7)"><i>↘</i>Fade</button>
+        <button data-add="wait" title="Wait (8)"><i>⧗</i>Wait</button>
+        <button data-add="memo" title="Memo (9)"><i>✎</i>Memo</button>
+        <button data-add="midi" title="MIDI message"><i>⌁</i>MIDI</button>
+        <span class="sepv"></span>
+        <button data-add="start" title="Start a cue"><i>▷</i>Start</button>
+        <button data-add="stop" title="Stop a cue"><i>◻</i>Stop</button>
+        <button data-add="pause" title="Pause a cue"><i>❙❙</i>Pause</button>
+        <button data-add="devamp" title="Devamp: leave a loop"><i>↷</i>Devamp</button>
+        <button data-add="goto" title="Go to: move the standby"><i>➔</i>Go to</button>
+        <button data-add="arm" title="Arm or disarm a cue"><i>◉</i>Arm</button>
       </div>
     </div>
     <div class="spacer"></div>
@@ -66,28 +81,22 @@
     <button id="projBtn">Projection</button>
     <button id="stageBtn">Stage View</button>
     <button id="boBtn" title="Blackout (B)">Blackout</button>
-    <button id="soundBtn">Sound output</button>
+    <button id="soundBtn">Sound</button>
     <button id="ghBtn">GitHub</button>
   </header>
   <div class="main">
-    <section class="list" id="list" tabindex="0" aria-label="Cue list"></section>
+    <div class="work">
+      <section class="list" id="list" tabindex="0" aria-label="Cue list"></section>
+      <div class="split" id="split" title="Drag to resize"></div>
+      <section class="inspector" id="inspector" aria-label="Cue settings"></section>
+    </div>
     <aside class="side">
-      <div id="banners"></div>
-      <div class="sb">
-        <div class="sblab">STANDING BY</div>
-        <div class="sbname" id="sbName"></div>
-        <button id="go">GO<small>space bar</small></button>
-        <div class="sbtools"><button id="loadBtn" title="Start the standby cue part-way in (T)">Load to time…</button><button id="pauseBtn" title="Pause or carry on with everything (P)">Pause all <kbd>P</kbd></button></div>
-        <div class="note" id="sbNote" hidden></div>
-      </div>
       <div class="sidebody" id="sideBody"></div>
-      <div class="bottom">
-        <button id="fadeAllBtn">Fade Out All<small>F</small></button>
-        <button id="panicBtn">PANIC<small>Esc · twice = instant</small></button>
-      </div>
     </aside>
   </div>
   <footer class="status">
+    <input id="showName" aria-label="Show name">
+    <span id="cueCount" class="muted"></span>
     <span id="outStatus"></span>
     <span class="meter">Mains <i><b id="mtrM"></b></i></span>
     <span class="meter" id="mtrNWrap">Monitors <i><b id="mtrN"></b></i></span>
@@ -95,6 +104,7 @@
     <button id="deckBtn" class="deck"></button>
     <span id="saveStatus"></span>
     <span id="clock"></span>
+    <div class="seg" role="group" aria-label="Mode"><button id="editMode">Edit</button><button id="runMode" class="on">Show</button></div>
   </footer>
 </div>
 
@@ -139,17 +149,17 @@
 
 <div id="toast" role="status"></div>
 
-<script src="js/store.js?v=7"></script>
-<script src="js/warp.js?v=7"></script>
-<script src="js/clock.js?v=7"></script>
+<script src="js/store.js?v=8"></script>
+<script src="js/warp.js?v=8"></script>
+<script src="js/clock.js?v=8"></script>
 <script src="js/midi.js?v=2"></script>
-<script src="js/audio.js?v=7"></script>
-<script src="js/engine.js?v=7"></script>
-<script src="js/projection.js?v=7"></script>
-<script src="js/github.js?v=7"></script>
-<script src="js/ui.js?v=7"></script>
+<script src="js/audio.js?v=8"></script>
+<script src="js/engine.js?v=8"></script>
+<script src="js/projection.js?v=8"></script>
+<script src="js/github.js?v=8"></script>
+<script src="js/ui.js?v=8"></script>
 <script src="js/triggers.js?v=2"></script>
-<script src="js/mapping.js?v=7"></script>
+<script src="js/mapping.js?v=8"></script>
 <script src="js/deck.js?v=9"></script>
 </body>
 </html>
