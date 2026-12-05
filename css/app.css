@@ -330,3 +330,7 @@ footer.status .seg{flex:none}
 .tlr span:first-child{transform:none}
 .tlb{position:absolute;top:1px;height:16px;border-radius:3px;font-size:10px;color:#111;font-weight:700;padding:0 4px;overflow:hidden;white-space:nowrap;cursor:ew-resize;touch-action:none;opacity:.9}
 .tlb.open{background-image:repeating-linear-gradient(45deg,transparent 0 6px,#0003 6px 12px)!important}
+/* Settings: last in the toolbar, set apart */
+header.bar>.setbtn{margin-left:auto;background:#3A3A3A;border-color:#5A5A5A;font-weight:600}
+header.bar>.setbtn i{font-style:normal;font-size:14px;margin-right:3px}
+@media(max-width:1250px){header.bar>.setbtn{font-size:0;padding:5px 8px}header.bar>.setbtn i{font-size:16px;margin:0}}

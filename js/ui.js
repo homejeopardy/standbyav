@@ -739,6 +739,18 @@ const UI = (() => {
   }
   /* ---------- show settings ---------- */
   function openSettings() {
+    if (!show) { // home screen: only what belongs to this computer
+      $('#setBody').innerHTML = `<div class="insp">
+        <p class="muted" style="column-span:all;margin:0 0 6px">Open a show for its own settings (stopping times, new-cue defaults, MIDI, show clock).</p>
+        <div class="h">THIS COMPUTER</div>
+        <div class="f"><span>Sound</span><div class="in"><button id="setSound">Sound output…</button></div></div>
+        <div class="f"><span>Cue list columns</span><div class="in">${COLS.map(([k, l]) => `<label><input type="checkbox" data-colset="${k}" ${hiddenCols.has(k) ? '' : 'checked'}> ${l}</label>`).join(' ')}</div></div>
+      </div>`;
+      $('#setBody').oninput = null;
+      $('#setBody').onchange = e => { if (e.target.dataset.colset) setCol(e.target.dataset.colset, e.target.checked); };
+      $('#setSound').onclick = () => { $('#setDlg').close(); $('#soundBtn').click(); };
+      return $('#setDlg').showModal();
+    }
     const st = show.settings;
     const d = st.defaults || { soundDb: 0, soundFadeIn: 0, soundFadeOut: 0, picFadeIn: 0, picFadeOut: 1, numStep: 1 };
     const n = (k, v, unit, step = 0.1, min = 0) => `<input type="number" data-set="${k}" value="${v}" step="${step}" min="${min}">${unit ? `<span class="muted">${unit}</span>` : ''}`;
@@ -752,10 +764,12 @@ const UI = (() => {
       <div class="f"><span>Picture fade in / out</span><div class="in">${n('d.picFadeIn', d.picFadeIn, '')} ${n('d.picFadeOut', d.picFadeOut, 's')}</div></div>
       <div class="f"><span>Number new cues in steps of</span><div class="in">${n('d.numStep', d.numStep, '', 1, 1)}<span class="muted">e.g. 10 → 10, 20, 30</span></div></div>
       <div class="f"><span></span><div class="in"><button id="setRenum">Renumber this cue list…</button></div></div>
+      <div class="h">THIS COMPUTER</div>
+      <div class="f"><span>Sound</span><div class="in"><button id="setSound">Sound output…</button></div></div>
       <div class="h">CUE LIST COLUMNS <span class="muted" style="font-weight:400;letter-spacing:0">(this computer; or right-click the column titles)</span></div>
       <div class="f"><span></span><div class="in">${COLS.map(([k, l]) => `<label><input type="checkbox" data-colset="${k}" ${hiddenCols.has(k) ? '' : 'checked'}> ${l}</label>`).join(' ')}</div></div>
-      <div class="h">MORE</div>
-      <div class="f"><span></span><div class="in"><button id="setSound">Sound output…</button><button id="setMidi">MIDI…</button><button id="setClock">Show clock sections…</button></div></div>
+      <div class="h">SHOW</div>
+      <div class="f"><span></span><div class="in"><button id="setMidi">MIDI…</button><button id="setClock">Show clock sections…</button></div></div>
     </div>`;
     const body = $('#setBody');
     body.onfocusin = () => snapshot();
@@ -774,6 +788,11 @@ const UI = (() => {
     $('#setDlg').showModal();
   }
   $('#setBtn').onclick = openSettings;
+  $('#homeSetBtn').onclick = openSettings;
+  // ⌘, opens Settings anywhere (the usual Mac shortcut)
+  document.addEventListener('keydown', e => {
+    if ((e.metaKey || e.ctrlKey) && e.key === ',' && !document.querySelector('dialog[open]')) { e.preventDefault(); openSettings(); }
+  });
   $('#findBtn').onclick = openFind;
   $('#gotoBtn').onclick = openGoto;
   /** The selected cues in list order, leaving out any inside a selected group. */
