@@ -302,6 +302,20 @@ const Sound = (() => {
       o.start(); o.stop(ctx.currentTime + 1);
       o.onended = () => { o.disconnect(); g.disconnect(); };
     },
+    /** Output check: a 1 kHz tone on one output only (o counts from 0), to follow on the desk. */
+    async toneOut(o, sec = 1) {
+      await ensure();
+      if (o >= channels) return false;
+      const osc = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime;
+      osc.frequency.value = 1000;
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.1, t + 0.02);
+      g.gain.setValueAtTime(0.1, t + sec - 0.05); g.gain.linearRampToValueAtTime(0, t + sec);
+      osc.connect(g);
+      if (merger) g.connect(merger, 0, o); else g.connect(ctx.destination);
+      osc.start(t); osc.stop(t + sec);
+      osc.onended = () => { osc.disconnect(); g.disconnect(); };
+      return true;
+    },
     /** Device names are hidden by Chrome until the page has asked for the microphone once. */
     async unlockNames() {
       try { const s = await navigator.mediaDevices.getUserMedia({ audio: true }); s.getTracks().forEach(t => t.stop()); return true; }

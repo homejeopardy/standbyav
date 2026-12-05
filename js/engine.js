@@ -48,7 +48,7 @@ const Model = {
   },
   newCue(kind, num) {
     const c = { id: uid(), kind, num: num || '', name: '', delay: 0, after: 'go', autoTime: 0, notes: '', color: null, flag: false,
-      armed: true, hotkey: '', midiIn: null, clockAt: '', tcAt: '', second: 'nothing' };
+      armed: true, hotkey: '', midiIn: null, clockAt: '', tcAt: '', second: 'nothing', lights: [] };
     if (kind === 'sound') c.sound = { file: null, fileName: '', duration: null, db: 0, fadeIn: 0, fadeOut: 0, start: 0, end: null, plays: 1, route: 'both',
       pan: 0, rate: 1, pitch: true, duck: 0, duckTime: 1, shape: 'even', endFade: 0,
       loopStart: null, loopEnd: null, loopCount: 0, moreLoops: [],
@@ -193,7 +193,7 @@ const Model = {
       for (const k of ['sound', 'fade', 'wait', 'ctl', 'midi', 'mic', 'midifile', 'script']) if (base[k]) c[k] = Object.assign(base[k], c[k] || {});
       for (const k of ['sound', 'mic']) if (c[k]) { c[k].eq = Object.assign({ on: true, low: 0, mid: 0, midF: 1000, high: 0 }, c[k].eq || {}); c[k].verb = Object.assign({ mix: 0, size: 2 }, c[k].verb || {}); }
       if (c.fade) c.fade.eq = Object.assign({ low: 0, mid: 0, high: 0 }, c.fade.eq || {});
-      for (const k of ['armed', 'hotkey', 'midiIn', 'clockAt', 'tcAt', 'second']) if (c[k] === undefined) c[k] = base[k];
+      for (const k of ['armed', 'hotkey', 'midiIn', 'clockAt', 'tcAt', 'second', 'lights']) if (c[k] === undefined) c[k] = base[k];
       if (c.kind === 'group') for (const k of ['mode', 'shuffle', 'loopList', 'xfade']) if (c[k] === undefined) c[k] = base[k];
       if (c.kind === 'video') {
         const v = Object.assign(Model.newVisual(c.visual?.content || 'media'), c.visual || {});
@@ -217,7 +217,7 @@ const Engine = (() => {
   let runs = [];                // everything started and not yet finished
   let follows = [];             // pending "start next after N seconds"
   let rehearsal = false;
-  const listeners = new Set();
+  const listeners = new Set(), fireListeners = new Set();
   const emit = () => listeners.forEach(f => f());
   let prepared = new Map();     // cue id -> prepared sound handle
   let loadAt = 0;               // "load to time": GO starts the standby cue this many seconds in
@@ -267,6 +267,7 @@ const Engine = (() => {
       startAt: now() + Math.max(0, wait) * 1000, lead: Math.max(0, -wait), state: 'delay', done: false, alive: true };
     if (extra) Object.assign(r, extra);
     runs.push(r);
+    if (isTop) fireListeners.forEach(f => { try { f(c); } catch (e) { console.warn(e); } });
     if (parent) parent.children.push(r);
     if (!(wait > 0)) start(r);
     return r;
@@ -920,6 +921,8 @@ const Engine = (() => {
     visuals: () => runs.filter(r => r.alive && r.vis && r.state === 'run'),
     isRunning: id => runs.some(r => r.alive && r.cue.id === id),
     onChange: f => listeners.add(f),
+    /** f(cue) whenever a top-level cue fires (GO, a follow, a trigger). */
+    onFire: f => fireListeners.add(f),
     changed: emit
   };
 })();

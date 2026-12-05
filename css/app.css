@@ -366,3 +366,26 @@ details.api pre{font-family:Monaco,"Courier New",monospace;font-size:11.5px;back
 #setBody .tools button{padding:9px 8px;font-size:13px}
 #setBody .tools button small{color:var(--dim);font-size:10.5px;margin-left:4px}
 #setBody .tools button.on{background:#5A4A1E;border-color:var(--standby);color:#FFE7B0}
+
+/* pre-show check */
+#checkDlg{width:min(680px,94vw)}
+.checksum{font-weight:700;font-size:15px;padding:10px 12px;border-radius:8px;margin:0 0 10px}
+.checksum.ok{background:#1F3A27;color:#9BE3AE}.checksum.warn{background:#3B3420;color:#F2D28A}.checksum.bad{background:#46201E;color:#FFB4AC}
+.check{display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:10px;align-items:center;padding:8px 4px;border-bottom:1px solid #333}
+.check b{font-weight:600;display:block}.check small{display:block;color:var(--dim,#999);font-size:12px;margin-top:2px}
+.check .ci{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:800;color:#111}
+.check.ok .ci{background:#3FC25E}.check.warn .ci{background:#F2B43C}.check.bad .ci{background:#E5534B}
+/* cue lights */
+#lightsDlg{width:min(780px,94vw)}
+.ltrow{display:grid;grid-template-columns:minmax(0,1fr) 76px 70px auto auto auto 34px;gap:6px;align-items:center;margin:4px 0}
+.ltphone{font-size:11.5px;color:#999}.ltphone.ok{color:#3FC25E}
+.ltstate{font-size:12px;font-weight:700;text-align:center;border-radius:6px;padding:3px 0;background:#333;color:#999}
+.ltstate.standby{background:#F2B43C;color:#1A1203}.ltstate.standby.ready{background:#B8862A}.ltstate.go{background:#3FC25E;color:#04170A}
+#lightsBar{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+#lightsBar .lt{font-size:11.5px;font-weight:700;padding:2px 8px;border-radius:10px;background:#3B3420;color:#F2D28A;border:1px solid #6B5A2A}
+#lightsBar .lt.ready{background:#2A3A1E;color:#B6E39A;border-color:#4C6B2E}
+#lightsBar .lt.go{background:#3FC25E;color:#04170A;border-color:#3FC25E}
+/* output check */
+.ochk{display:flex;flex-wrap:wrap;gap:6px}
+.ochk button{min-width:38px}
+.ochk button.on{background:#3FC25E;color:#04170A;border-color:#3FC25E}

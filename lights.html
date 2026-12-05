@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#111111">
+<title>Standby AV Cue Light</title>
+<style>
+:root{--ink:#F2F2F2;--dim:#9A9A9A}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#151515;color:var(--ink);font:16px/1.3 system-ui,-apple-system,"Helvetica Neue",sans-serif;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+body{display:flex;flex-direction:column;padding:max(14px,env(safe-area-inset-top)) 16px max(16px,env(safe-area-inset-bottom));transition:none}
+button{font:inherit;color:inherit;background:#2A2A2A;border:1px solid #444;border-radius:12px;padding:14px;touch-action:manipulation}
+#pick{margin:auto;width:100%;max-width:380px;display:flex;flex-direction:column;gap:10px;text-align:center}
+#pick h1{margin:0 0 4px;font-size:22px}
+#pick .muted{color:var(--dim);font-size:14px}
+#pick input{font:700 24px system-ui;letter-spacing:.15em;text-align:center;text-transform:uppercase;padding:12px;border-radius:12px;border:1px solid #444;background:#0D0D0D;color:var(--ink)}
+#posList{display:flex;flex-direction:column;gap:8px}
+#posList button{font-size:20px;font-weight:600;padding:18px}
+#light{display:none;flex:1;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:10px;border-radius:24px;margin:-4px;padding:24px}
+.top{display:flex;justify-content:space-between;align-items:center;font-size:13px;color:var(--dim);margin-bottom:10px}
+.top b{color:var(--ink);font-size:15px}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#D9534F;margin-right:6px}.dot.ok{background:#3FC25E}
+#word{font-size:min(22vw,120px);font-weight:900;letter-spacing:.02em;line-height:1}
+#cue{font-size:26px;font-weight:700}
+#notes{font-size:19px;max-width:30em;white-space:pre-wrap;opacity:.9}
+#ready{display:none;margin-top:18px;font-size:28px;font-weight:800;padding:22px 48px;border-radius:18px;background:#141414;color:#F2B43C;border:3px solid #141414}
+body.off #light{background:#1D1D1D;color:#6A6A6A}
+body.standby #light{background:#F2B43C;color:#1A1203}
+body.standby.ready #light{background:#B8862A;color:#1A1203}
+body.standby #ready{display:block}
+body.standby.ready #ready{background:transparent;color:#1A1203;border-color:#1A1203}
+body.go #light{background:#2FB54E;color:#04170A}
+@media (prefers-reduced-motion:no-preference){body.go #light{animation:blink .5s steps(1) infinite}@keyframes blink{50%{background:#7BE394}}}
+</style>
+</head>
+<body class="off">
+<div id="pick">
+  <h1>Cue light</h1>
+  <div class="muted" id="pickMsg">Type the room code from Standby AV → Settings → Cue lights.</div>
+  <input id="code" maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ROOMCODE">
+  <button id="joinBtn" style="background:#3FC25E;color:#0B2914;font-weight:700;border:0">Join</button>
+  <div id="posList"></div>
+</div>
+<div id="wrap" style="display:none;flex:1;flex-direction:column">
+  <div class="top"><span><span class="dot" id="dot"></span><b id="posName"></b></span><button id="change" style="padding:6px 10px;font-size:13px">Change</button></div>
+  <div id="light"><div id="word">—</div><div id="cue"></div><div id="notes"></div><button id="ready">Ready</button></div>
+</div>
+<script src="js/relay.js?v=1"></script>
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const clean = s => String(s || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 8);
+let link = null, room = '', pos = localStorage.getItem('sav-light-pos') || '', all = [], lastAt = 0, lastState = '', wake = null;
+
+function join(r) {
+  room = clean(r); if (room.length < 4) return;
+  localStorage.setItem('sav-light-room', room);
+  history.replaceState(null, '', location.pathname);
+  $('#code').style.display = 'none'; $('#joinBtn').style.display = 'none';
+  $('#pickMsg').textContent = 'Waiting for Standby AV…';
+  link = Relay.join('L' + room, (type, m) => { if (type === 'lights') { all = m.lights || []; lastAt = Date.now(); draw(); } }, ok => { if (ok) hello(); });
+  setInterval(hello, 5000); setInterval(status, 1000);
+}
+const hello = () => link?.send('hello', { pos });
+function status() { $('#dot').className = 'dot' + (link?.connected && Date.now() - lastAt < 6000 ? ' ok' : ''); }
+function draw() {
+  const me = all.find(p => p.id === pos);
+  if (!me) {   // choose a position
+    $('#wrap').style.display = 'none'; $('#pick').style.display = 'flex'; document.body.className = 'off';
+    $('#pickMsg').textContent = all.length ? 'Which position are you?' : 'Standby AV has no cue light positions yet.';
+    $('#posList').innerHTML = all.map(p => `<button data-pos="${esc(p.id)}">${esc(p.name)}</button>`).join('');
+    return;
+  }
+  $('#pick').style.display = 'none'; $('#wrap').style.display = 'flex';
+  $('#posName').textContent = me.name;
+  document.body.className = me.state + (me.ready ? ' ready' : '');
+  $('#word').textContent = me.state === 'go' ? 'GO' : me.state === 'standby' ? 'STANDBY' : 'Off';
+  $('#cue').textContent = me.cue ? (me.cue.num ? 'Cue ' + me.cue.num + ' · ' : '') + me.cue.title : '';
+  $('#notes').textContent = me.state === 'standby' ? (me.cue?.notes || '') : '';
+  $('#ready').textContent = me.ready ? 'Ready ✓' : 'Ready';
+  const sig = me.state + (me.key || '');
+  if (sig !== lastState) { if (me.state !== 'off') navigator.vibrate?.(me.state === 'go' ? [200, 80, 200] : 120); lastState = sig; }
+  $('#ready').dataset.key = me.key || '';
+}
+$('#posList').onclick = e => { const b = e.target.closest('[data-pos]'); if (!b) return; pos = b.dataset.pos; localStorage.setItem('sav-light-pos', pos); hello(); draw(); navigator.wakeLock?.request('screen').then(w => wake = w).catch(() => { }); };
+$('#ready').onclick = () => { link?.send('ack', { pos, key: $('#ready').dataset.key }); navigator.vibrate?.(30); };
+$('#change').onclick = () => { pos = ''; localStorage.removeItem('sav-light-pos'); draw(); };
+$('#joinBtn').onclick = () => join($('#code').value);
+$('#code').onkeydown = e => { if (e.key === 'Enter') join($('#code').value); };
+document.addEventListener('visibilitychange', () => { if (!document.hidden && pos) navigator.wakeLock?.request('screen').then(w => wake = w).catch(() => { }); });
+const start = clean(new URLSearchParams(location.search).get('room')) || localStorage.getItem('sav-light-room');
+if (start) join(start); else $('#code').focus();
+</script>
+</body>
+</html>

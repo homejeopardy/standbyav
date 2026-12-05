@@ -45,6 +45,9 @@ const UI = (() => {
     const f = e.target.files[0]; e.target.value = '';
     if (!f) return;
     try {
+      const b = await Extras.openBackup(f).catch(err => { console.warn(err); return 'bad'; });
+      if (b === 'bad') return toast('That backup file is damaged or incomplete.', 5000);
+      if (b) { await Store.putShow(Model.migrate(b)); openShow(b); toast('Opened the backup, with its sound and video files.', 4000); return; }
       const s = JSON.parse(await f.text());
       if (!Array.isArray(s.cues) && !Array.isArray(s.lists)) throw 0;
       s.id = s.id || uid(); s.modified = Date.now();
@@ -623,6 +626,7 @@ const UI = (() => {
     if (!show) return;
     cancelAnimationFrame(engineRedraw);
     engineRedraw = requestAnimationFrame(() => {
+      if (!show) return;
       renderList(); renderStandby();
       const pl = $('#playList');
       const ids = activeRuns().map(r => r.iid + (r.paused ? 'p' : '')).join();
@@ -771,6 +775,7 @@ const UI = (() => {
     $('#setBody').innerHTML = `<div class="tools">
       ${tool('findBtn', 'Find', '⌘F')}${tool('gotoBtn', 'Go to', '⌘J')}${tool('rehBtn', Engine.rehearsal ? 'Rehearsal: on' : 'Rehearsal', 'R', Engine.rehearsal)}${tool('projBtn', 'Projection')}
       ${tool('stageBtn', 'Stage View')}${tool('boBtn', Projection.blackout ? 'Blackout: on' : 'Blackout', 'B', Projection.blackout)}${tool('soundBtn', 'Sound')}${tool('ghBtn', 'GitHub')}
+      ${tool('x:check', 'Pre-show check')}${tool('x:sheet', 'Cue sheet')}${tool('x:backup', 'Save a backup…')}${tool('x:lights', 'Cue lights')}
     </div><div class="insp">
       <div class="h">STOPPING</div>
       <div class="f"><span>Panic fade</span><div class="in">${n('panicTime', st.panicTime ?? 0.5, 's')}<span class="muted">Esc; twice = instant</span></div></div>
@@ -783,6 +788,7 @@ const UI = (() => {
       <div class="f"><span></span><div class="in"><button id="setRenum">Renumber this cue list…</button></div></div>
       <div class="h">THIS COMPUTER</div>
       <div class="f"><span>Sound</span><div class="in"><button id="setSound">Sound output…</button></div></div>
+      <div class="f"><span>Screen</span><div class="in"><label><input type="checkbox" id="setAwake" ${Extras.awake ? 'checked' : ''}> Keep this computer awake while a show is open</label><span class="muted">${!Extras.awake ? '' : !navigator.wakeLock ? 'this browser can’t' : Extras.awakeHeld ? 'awake now' : Extras.awakeRefused ? 'the browser refused: set screen sleep to Never' : 'starting…'}</span></div></div>
       <div class="h">CUE LIST COLUMNS <span class="muted" style="font-weight:400;letter-spacing:0">(this computer; or right-click the column titles)</span></div>
       <div class="f"><span></span><div class="in">${COLS.map(([k, l]) => `<label><input type="checkbox" data-colset="${k}" ${hiddenCols.has(k) ? '' : 'checked'}> ${l}</label>`).join(' ')}</div></div>
       <div class="h">SHOW</div>
@@ -814,6 +820,7 @@ const UI = (() => {
       const b = e.target.closest('[data-tool]'); if (!b) return;
       const id = b.dataset.tool, toggle = id === 'rehBtn' || id === 'boBtn';
       if (!toggle) $('#setDlg').close();
+      if (id.startsWith('x:')) return ({ 'x:check': Extras.openCheck, 'x:sheet': Extras.cueSheet, 'x:backup': Extras.saveBackup, 'x:lights': Lights.openPanel })[id]();
       $('#' + id).click();
       if (toggle) setTimeout(openSettings, 0);
     };
@@ -827,6 +834,7 @@ const UI = (() => {
     const mscSet = () => { snapshot(); st.mscIn = { on: $('#mscOn').checked, dev: clamp(parseInt($('#mscDev').value, 10) || 0, 0, 127) }; changed(false); if (st.mscIn.on) Midi.enable({ sysex: true }); };
     $('#mscOn').onchange = mscSet; $('#mscDev').onchange = mscSet;
     $('#scriptsOn').onchange = e => { Engine.allowScripts(e.target.checked); render(); };
+    $('#setAwake').onchange = e => { Extras.setAwake(e.target.checked); setTimeout(openSettings, 300); };
     if (!$('#setDlg').open) $('#setDlg').showModal();
   }
   // live timecode readout in Settings and the footer
@@ -1062,9 +1070,20 @@ const UI = (() => {
         <div class="f"><span>Mains level</span><div class="in"><input type="range" min="-40" max="10" step="1" value="${p.mainsDB}" data-m="mains"><span class="val">${p.mainsDB} dB</span><button data-tone="mains">Test tone</button></div></div>
         <div class="f"><span>Monitors level</span><div class="in"><input type="range" min="-40" max="10" step="1" value="${p.monsDB}" data-m="mons"><span class="val">${p.monsDB} dB</span><button data-tone="mons">Test tone</button></div></div>
       </div>
+      <div class="h" style="margin-top:12px">OUTPUT CHECK</div>
+      <div class="ochk">${Array.from({ length: Sound.ready ? Sound.channels : 2 }, (_, o) => `<button data-out="${o}">${o + 1}</button>`).join('')}<button id="outCycle">Each in turn</button></div>
+      <p class="muted" style="margin:4px 0 0">A 1 kHz tone on one output at a time, to check the patching on the desk.${Sound.ready ? '' : ' Play a test tone first, so the browser can say how many outputs there are.'}</p>
       <p class="muted" style="margin-top:12px">These belong to this computer, not the show. Test tones are 1 second at −20 dB.</p>
       <p><button id="midiOpen">MIDI…</button> <span class="muted">MIDI output for MIDI cues, and GO / Pause / Panic from a MIDI device</span></p>`;
     $('#midiOpen').onclick = () => { $('#soundDlg').close(); openMidi(); };
+    const lit = o => $$('#soundBody [data-out]').forEach(b => b.classList.toggle('on', +b.dataset.out === o));
+    $$('#soundBody [data-out]').forEach(b => b.onclick = async () => { clearInterval(renderSoundDlg.cyc); const o = +b.dataset.out; lit(o); await Sound.toneOut(o, 1); setTimeout(() => lit(-1), 1000); });
+    $('#outCycle').onclick = async () => {
+      clearInterval(renderSoundDlg.cyc); await Sound.ensure();
+      let o = 0; const n = Sound.channels;
+      const step = () => { if (o >= n || !$('#soundDlg').open) { clearInterval(renderSoundDlg.cyc); lit(-1); return; } lit(o); Sound.toneOut(o, 1); o++; };
+      step(); renderSoundDlg.cyc = setInterval(step, 1500);
+    };
     $('#devSel').onchange = async e => {
       if (Engine.playing().length && !(await confirmBox('Changing the output stops everything that’s playing. Carry on?'))) { renderSoundDlg(); return; }
       Engine.stopAll(true);
@@ -1129,7 +1148,7 @@ const UI = (() => {
     changed, snapshot, render, openShow, home, saveNow, confirmBox, isMissing, checkMissing, openMidi,
     chooseFile(id) { pendingFileFor = id; const c = Model.find(show, id); pickFiles(c.kind === 'sound' ? 'audio/*,video/*' : c.kind === 'midifile' ? '.mid,.midi,audio/midi' : 'video/*,image/*'); },
     deleteCue, duplicate, nudge, outOfGroup, deleteSelected, groupSelected, openRenumber, toggleGroup,
-    get selSet() { return selSet; }, copySel, pasteClip
+    get selSet() { return selSet; }, copySel, pasteClip, reveal, brokenWhy, qr
   };
 })();
 
@@ -1213,6 +1232,8 @@ const Inspector = (() => {
     h += f('Flag', chk(c, 'flag', 'Flag for later') + ' ' + chk(c, 'armed', 'Armed') + '<span class="muted">disarmed = does nothing</span>');
     h += f('Colour', `<input type="color" data-k="color" data-t="str" value="${esc(c.color || Model.colors[c.kind])}">${c.color ? '<button data-act="nocolor">Default</button>' : ''}`);
     h += f('Notes', `<textarea data-k="notes" data-t="str" placeholder="Shown large next to GO when this cue is standing by">${esc(c.notes)}</textarea>`, 'wide');
+    const lps = show.settings.lights?.positions || [];
+    if (top && lps.length) h += f('Cue light', lps.map(p => `<label><input type="checkbox" data-act="light" data-id="${p.id}" ${(c.lights || []).includes(p.id) ? 'checked' : ''}> ${esc(p.name)}</label>`).join(' ') + '<span class="muted">amber while this cue stands by, green when it goes</span>');
     if (c.kind !== 'memo') triggers(c);
     const basics = h; h = '';
 
@@ -1701,6 +1722,7 @@ fetch(url)              talk to a web address</pre>Scripts are JavaScript. The c
       if (a === 'eqflat') { UI.snapshot(); const o = c.sound || c.mic; Object.assign(o.eq, { low: 0, mid: 0, high: 0, midF: 1000 }); liveApply(c, (c.sound ? 'sound' : 'mic') + '.eq.low'); return UI.changed(true); }
       if (a === 'noclock') { UI.snapshot(); c.clockAt = ''; return UI.changed(true); }
       if (a === 'notc') { UI.snapshot(); c.tcAt = ''; return UI.changed(true); }
+      if (a === 'light') { UI.snapshot(); const l = new Set(c.lights || []); if (b.checked) l.add(b.dataset.id); else l.delete(b.dataset.id); c.lights = [...l]; return UI.changed(false); }
       if (a === 'scriptsOn') { Engine.allowScripts(true); return UI.render(); }
       if (a === 'scriptTest') return Engine.playOnly(c.id);
       if (a === 'nomidi') { UI.snapshot(); c.midiIn = null; return UI.changed(true); }
