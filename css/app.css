@@ -361,3 +361,8 @@ details.api pre{font-family:Monaco,"Courier New",monospace;font-size:11.5px;back
 /* soft edges */
 .etools.soft{flex-wrap:wrap;gap:10px;border-top:1px solid var(--line);padding-top:10px}
 .etools.soft .muted{flex-basis:100%;font-size:12px}
+/* Settings: tools that used to be in the toolbar */
+#setBody .tools{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:14px;padding-bottom:14px;border-bottom:1px solid var(--line)}
+#setBody .tools button{padding:9px 8px;font-size:13px}
+#setBody .tools button small{color:var(--dim);font-size:10.5px;margin-left:4px}
+#setBody .tools button.on{background:#5A4A1E;border-color:var(--standby);color:#FFE7B0}

@@ -67,7 +67,7 @@ const UI = (() => {
     render();
     Store.persist();
     Projection.loadScreens(false).then(() => render());
-    Triggers.rearm(); TC.apply();
+    Triggers.rearm(); if (typeof TC !== 'undefined') TC.apply();
   }
 
   async function checkMissing() {
@@ -767,7 +767,11 @@ const UI = (() => {
     const st = show.settings;
     const d = st.defaults || { soundDb: 0, soundFadeIn: 0, soundFadeOut: 0, picFadeIn: 0, picFadeOut: 1, numStep: 1 };
     const n = (k, v, unit, step = 0.1, min = 0) => `<input type="number" data-set="${k}" value="${v}" step="${step}" min="${min}">${unit ? `<span class="muted">${unit}</span>` : ''}`;
-    $('#setBody').innerHTML = `<div class="insp">
+    const tool = (id, label, key, on) => `<button data-tool="${id}" class="${on ? 'on' : ''}">${label}${key ? ` <small>${key}</small>` : ''}</button>`;
+    $('#setBody').innerHTML = `<div class="tools">
+      ${tool('findBtn', 'Find', '⌘F')}${tool('gotoBtn', 'Go to', '⌘J')}${tool('rehBtn', Engine.rehearsal ? 'Rehearsal: on' : 'Rehearsal', 'R', Engine.rehearsal)}${tool('projBtn', 'Projection')}
+      ${tool('stageBtn', 'Stage View')}${tool('boBtn', Projection.blackout ? 'Blackout: on' : 'Blackout', 'B', Projection.blackout)}${tool('soundBtn', 'Sound')}${tool('ghBtn', 'GitHub')}
+    </div><div class="insp">
       <div class="h">STOPPING</div>
       <div class="f"><span>Panic fade</span><div class="in">${n('panicTime', st.panicTime ?? 0.5, 's')}<span class="muted">Esc; twice = instant</span></div></div>
       <div class="f"><span>Fade out all</span><div class="in">${n('fadeAllTime', st.fadeAllTime ?? 3, 's')}<span class="muted">F</span></div></div>
@@ -805,6 +809,14 @@ const UI = (() => {
       changed(false);
     };
     body.onchange = e => { if (e.target.dataset.colset) setCol(e.target.dataset.colset, e.target.checked); };
+    // Tools: the toggles stay here and show their state; the rest open their own window
+    $('#setBody .tools').onclick = e => {
+      const b = e.target.closest('[data-tool]'); if (!b) return;
+      const id = b.dataset.tool, toggle = id === 'rehBtn' || id === 'boBtn';
+      if (!toggle) $('#setDlg').close();
+      $('#' + id).click();
+      if (toggle) setTimeout(openSettings, 0);
+    };
     $('#setRenum').onclick = () => { $('#setDlg').close(); selSet = new Set(sel ? [sel] : []); openRenumber(); };
     $('#setSound').onclick = () => { $('#setDlg').close(); $('#soundBtn').click(); };
     $('#setMidi').onclick = () => { $('#setDlg').close(); openMidi(); };
@@ -819,6 +831,7 @@ const UI = (() => {
   }
   // live timecode readout in Settings and the footer
   setInterval(() => {
+    if (typeof TC === 'undefined') return;
     const on = TC.listening, txt = TC.text(TC.now), run = TC.running;
     const el = $('#tcNow'); if (el) { el.textContent = on ? txt + (run ? '' : ' (no signal)') : ''; el.classList.toggle('run', run); }
     const fs = $('#tcStatus'); fs.hidden = !on || $('#app').hidden; fs.textContent = 'TC ' + txt; fs.classList.toggle('run', run);
