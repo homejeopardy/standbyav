@@ -8,7 +8,7 @@
 
 const Triggers = (() => {
   const show = () => Engine.show;
-  const all = () => show() ? [...Model.walk(show().cues)].map(([c]) => c) : [];
+  const all = () => show() ? [...Model.all(show())].map(([c]) => c) : [];
   /** Keys the app already uses, so they can't be hotkeys. */
   const RESERVED = new Set([' ', 'f', 'b', 'r', 'e', 'p', 'v', 't', '1', '2', '3', '4', '5', '6', '7', '8', '9']);
   const keyName = k => k === ' ' ? 'Space' : k.length === 1 ? k.toUpperCase() : k;

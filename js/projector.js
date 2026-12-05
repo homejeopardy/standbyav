@@ -38,7 +38,7 @@
   }
 
   function layerFor(B, it) {
-    const key = it.content + '|' + (it.url || '') + '|' + (it.isMovie ? 1 : 0);
+    const key = it.content + '|' + (it.url || '') + '|' + (it.isMovie ? 1 : 0) + '|' + (it.stream ? it.stream.id : '');
     let L = B.layers.get(it.iid);
     if (L && L.key === key) return L;
     if (L) L.el.remove();
@@ -49,6 +49,13 @@
       media = document.createElement(it.isMovie ? 'video' : 'img');
       if (it.isMovie) { media.muted = true; media.playsInline = true; media.preload = 'auto'; }
       media.src = it.url;
+      el.appendChild(media);
+    }
+    if (it.content === 'camera' && it.stream) {   // live video: the main page's camera stream, shown here
+      media = document.createElement('video');
+      media.muted = true; media.playsInline = true; media.autoplay = true;
+      media.srcObject = it.stream;
+      media.play().catch(() => { });
       el.appendChild(media);
     }
     let tint = null;
@@ -151,7 +158,7 @@
           if (!it.playing && !v.paused) v.pause();
         }
       });
-      for (const [iid, L] of B.layers) if (!seen.has(iid)) { if (L.media) { L.media.pause?.(); L.media.removeAttribute('src'); } L.el.remove(); B.layers.delete(iid); }
+      for (const [iid, L] of B.layers) if (!seen.has(iid)) { if (L.media) { L.media.pause?.(); L.media.srcObject = null; L.media.removeAttribute('src'); } L.el.remove(); B.layers.delete(iid); }
       // Blackout and brightness dim the pictures but not the test grid
       const b = sf.brightness ?? 1;
       B.dim.style.opacity = (1 - (1 - st.blackout) * b).toFixed(3);

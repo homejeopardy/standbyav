@@ -43,7 +43,7 @@ const UI = (() => {
     if (!f) return;
     try {
       const s = JSON.parse(await f.text());
-      if (!Array.isArray(s.cues)) throw 0;
+      if (!Array.isArray(s.cues) && !Array.isArray(s.lists)) throw 0;
       s.id = s.id || uid(); s.modified = Date.now();
       await Store.putShow(Model.migrate(s)); openShow(s);
       toast('Imported. Its sound and video files still need adding, or open it from GitHub instead.', 5000);
@@ -68,7 +68,7 @@ const UI = (() => {
 
   async function checkMissing() {
     missing = new Set();
-    for (const [c] of Model.walk(show.cues)) {
+    for (const [c] of Model.all(show)) {
       const f = c.sound?.file || (c.visual?.content === 'media' ? c.visual.file : null);
       if (f && !(await Store.hasMedia(f))) missing.add(f);
     }
@@ -78,10 +78,10 @@ const UI = (() => {
 
   /* ---------- editing, undo, saving ---------- */
 
-  function snapshot() { undo.push(JSON.stringify({ cues: show.cues, settings: show.settings, name: show.name })); if (undo.length > 60) undo.shift(); redo = []; }
-  function restore(json) { const o = JSON.parse(json); show.cues = o.cues; show.settings = o.settings; show.name = o.name; $('#showName').value = show.name; changed(true); }
-  function doUndo() { if (!undo.length) return toast('Nothing to undo'); redo.push(JSON.stringify({ cues: show.cues, settings: show.settings, name: show.name })); restore(undo.pop()); }
-  function doRedo() { if (!redo.length) return; undo.push(JSON.stringify({ cues: show.cues, settings: show.settings, name: show.name })); restore(redo.pop()); }
+  function snapshot() { undo.push(JSON.stringify({ lists: show.lists, settings: show.settings, name: show.name })); if (undo.length > 60) undo.shift(); redo = []; }
+  function restore(json) { const o = JSON.parse(json); show.lists = o.lists; show._li = clamp(show._li, 0, show.lists.length - 1); show.settings = o.settings; show.name = o.name; $('#showName').value = show.name; changed(true); }
+  function doUndo() { if (!undo.length) return toast('Nothing to undo'); redo.push(JSON.stringify({ lists: show.lists, settings: show.settings, name: show.name })); restore(undo.pop()); }
+  function doRedo() { if (!redo.length) return; undo.push(JSON.stringify({ lists: show.lists, settings: show.settings, name: show.name })); restore(redo.pop()); }
 
   /** Something in the show changed: save soon and redraw. */
   function changed(full = true) {
@@ -115,7 +115,7 @@ const UI = (() => {
       const s = Model.find(show, sel);
       list = Model.listOf(show, sel); at = list.findIndex(x => x.id === sel) + 1;
     }
-    if (list === show.cues && !c.num) c.num = nextNum(show.cues);
+    if (list === show.cues && !c.num) c.num = nextNum(show.lists.flatMap(l => l.cues));
     list.splice(at, 0, c);
     sel = c.id;
     return c;
@@ -257,7 +257,9 @@ const UI = (() => {
   function renderList() {
     if (!show) return;
     const running = new Set(Engine.runs.filter(r => r.alive).map(r => r.cue.id));
-    let html = '<div class="lhead"><span></span><span></span><span>CUE</span><span></span><span>NAME</span><span class="d" style="text-align:right">DELAY</span><span style="text-align:right">LENGTH</span><span class="then" style="text-align:right">THEN</span></div>';
+    const tabs = show.lists.length > 1 || mode === 'edit'
+      ? `<div class="ltabs" role="tablist">${show.lists.map((l, i) => `<button role="tab" data-list="${i}" class="${i === show._li ? 'on' : ''}" title="${i === show._li && mode === 'edit' ? 'Double-click to rename' : 'Show this cue list'}">${esc(l.name)}${Engine.runs.some(r => r.alive && Model.listIndexOf(show, r.cue.id) === i) ? ' <i class="dot ok"></i>' : ''}</button>`).join('')}${mode === 'edit' ? `<button data-list="new" title="Add a cue list">+</button>${show.lists.length > 1 ? '<button data-list="del" class="ldel" title="Delete this cue list">Delete list</button>' : ''}` : ''}</div>` : '';
+    let html = tabs + '<div class="lhead"><span></span><span></span><span>CUE</span><span></span><span>NAME</span><span class="d" style="text-align:right">DELAY</span><span style="text-align:right">LENGTH</span><span class="then" style="text-align:right">THEN</span></div>';
     if (!show.cues.length) html += `<div class="empty"><b>No cues yet.</b><br>Drop sound, video or picture files here, or use <b>+ Add</b>.</div>`;
     for (const [c, parent] of Model.walk(show.cues)) {
       const isTop = !parent;
@@ -273,12 +275,36 @@ const UI = (() => {
     listEl.innerHTML = html;
   }
 
-  listEl.addEventListener('click', e => {
+  listEl.addEventListener('click', async e => {
+    const tab = e.target.closest('[data-list]');
+    if (tab) {
+      const v = tab.dataset.list;
+      if (v === 'new') { snapshot(); show.lists.push({ id: uid(), name: 'Cue list ' + (show.lists.length + 1), cues: [] }); Engine.setList(show.lists.length - 1); sel = null; return changed(); }
+      if (v === 'del') {
+        const l = show.lists[show._li];
+        if (Engine.runs.some(r => r.alive && Model.listIndexOf(show, r.cue.id) === show._li)) return toast('Stop the cues playing from this list first.');
+        if (l.cues.length && !(await confirmBox(`Delete the cue list “${l.name}” and its ${l.cues.length} cue${l.cues.length === 1 ? '' : 's'}? (Undo brings it back.)`))) return;
+        snapshot(); const gone = show._li; show._li = 0; show.lists.splice(gone, 1); Engine.load(show); sel = null; return changed();
+      }
+      Engine.setList(+v); sel = null; return render();
+    }
     const row = e.target.closest('.row'); if (!row) return;
     const id = row.dataset.id;
     if (mode === 'run') { const top = topOf(id); Engine.standby = top; }
     else { sel = id; }
     render();
+  });
+  listEl.addEventListener('dblclick', e => {
+    const tab = e.target.closest('[data-list]');
+    if (tab && mode === 'edit' && +tab.dataset.list === show._li) {
+      const l = show.lists[show._li];
+      const inp = document.createElement('input'); inp.value = l.name; inp.className = 'lrename'; inp.setAttribute('aria-label', 'Cue list name');
+      tab.replaceWith(inp); inp.focus(); inp.select();
+      const done = ok => { if (ok && inp.value.trim() && inp.value.trim() !== l.name) { snapshot(); l.name = inp.value.trim(); changed(false); } else renderList(); };
+      inp.onkeydown = ev => { if (ev.key === 'Enter') inp.blur(); if (ev.key === 'Escape') { inp.onblur = null; done(false); } };
+      inp.onblur = () => done(true);
+      return;
+    }
   });
   listEl.addEventListener('dblclick', e => { const row = e.target.closest('.row'); if (row && mode === 'run') { sel = row.dataset.id; setMode('edit'); } });
   const topOf = id => { let c = Model.find(show, id); for (let p = Model.parentOf(show, id); p; p = Model.parentOf(show, p.id)) c = p; return c.id; };
@@ -379,7 +405,7 @@ const UI = (() => {
       const r = e.target.closest('.csr');
       if (e.target.closest('[data-add]')) { snapshot(); list.push({ id: uid(), name: 'Section ' + (list.length + 1), brk: false, length: 0 }); }
       else if (r && e.target.closest('[data-m]')) { snapshot(); const i = +r.dataset.i, j = i + +e.target.dataset.m; [list[i], list[j]] = [list[j], list[i]]; }
-      else if (r && e.target.closest('[data-x]')) { snapshot(); const [gone] = list.splice(+r.dataset.i, 1); for (const [c] of Model.walk(show.cues)) if (c.clock === gone.id) c.clock = null; }
+      else if (r && e.target.closest('[data-x]')) { snapshot(); const [gone] = list.splice(+r.dataset.i, 1); for (const [c] of Model.all(show)) if (c.clock === gone.id) c.clock = null; }
       else return;
       changed(false); draw(); clockSig = ''; renderClock();
     };
@@ -502,7 +528,7 @@ const UI = (() => {
     const d = copy(c);
     for (const [x] of Model.walk([d])) x.id = uid();
     const list = Model.listOf(show, id);
-    if (list === show.cues) d.num = nextNum(show.cues);
+    if (list === show.cues) d.num = nextNum(show.lists.flatMap(l => l.cues));
     list.splice(list.findIndex(x => x.id === id) + 1, 0, d);
     sel = d.id; changed();
   }
@@ -540,6 +566,7 @@ const UI = (() => {
     if (cmd || e.altKey) return;
     const k = e.key.toLowerCase();
     if (k === 'p') return Engine.togglePause();
+    if ((e.key === '[' || e.key === ']') && show.lists.length > 1) { Engine.setList((show._li + (e.key === ']' ? 1 : show.lists.length - 1)) % show.lists.length); sel = null; return render(); }
     if (k === 't') { e.preventDefault(); return openLoad(); }
     if (k === 'v') { const id = mode === 'edit' ? sel : Engine.standby; if (id) Engine.playOnly(id); return; }
     if (k === 'f') return Engine.fadeAll();
@@ -683,6 +710,7 @@ const Inspector = (() => {
     h += f('Number', txt(c, 'num')) + f('Name', txt(c, 'name', Model.title(c, show)));
     h += f('Delay', num(c, 'delay', { min: 0, unit: 's' }));
     if (top) h += f('Then', sel(c, 'after', [['go', 'Wait for GO'], ['auto', 'Start next after…'], ['follow', 'Start next when done']]) + (c.after === 'auto' ? num(c, 'autoTime', { min: 0, unit: 's' }) : ''));
+    if (top && show.lists.length > 1) h += f('Cue list', `<select data-act-sel="movelist">${show.lists.map((l, i) => `<option value="${i}" ${i === show._li ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select>`);
     if (top && show.settings.clock?.sections.length) h += f('Starts clock section', sel(c, 'clock', [['', '—'], ...show.settings.clock.sections.map(x => [x.id, x.name])]));
     h += f('Flag', chk(c, 'flag', 'Flag for later') + ' ' + chk(c, 'armed', 'Armed') + '<span class="muted">disarmed = does nothing</span>');
     h += f('Colour', `<input type="color" data-k="color" data-t="str" value="${esc(c.color || Model.colors[c.kind])}">${c.color ? '<button data-act="nocolor">Default</button>' : ''}`);
@@ -692,11 +720,16 @@ const Inspector = (() => {
     if (c.kind === 'sound') {
       h += '<div class="sec"></div>' + fileRow(c, 'sound');
       if (c.sound.duration) h += f('Length', `<span class="muted">${clock(c.sound.duration)}</span>`);
+      if (c.sound.file && c.sound.duration) h += `<div class="wave" data-wave title="Drag the handles: S start, E end, and the amber loop"><canvas></canvas><div class="wl"><span><b class="ws">S</b> start <b class="we">E</b> end <b class="wlp">⟲</b> loop</span><span>${Model.hasLoop(c.sound) ? '<button data-act="noloop">Remove loop</button>' : '<button data-act="addloop">Add a loop (vamp)</button>'}</span></div></div>`;
       h += f('Level', rng(c, 'sound.db', -60, 10, 1, 'db'));
       h += f('Speakers', sel(c, 'sound.route', [['both', 'Mains and monitors'], ['mains', 'Mains only'], ['mons', 'Monitors only']]));
       h += f('Fade in', num(c, 'sound.fadeIn', { min: 0, unit: 's' })) + f('Fade out', num(c, 'sound.fadeOut', { min: 0, unit: 's', ph: '0' }) + '<span class="muted">when stopped</span>');
       h += f('Start at', num(c, 'sound.start', { min: 0, unit: 's' })) + f('End at', num(c, 'sound.end', { min: 0, unit: 's', nullable: true, ph: 'end' }));
       h += f('Plays', num(c, 'sound.plays', { min: 0, step: 1 }) + '<span class="muted">0 = loop forever</span>');
+      if (Model.hasLoop(c.sound)) {
+        h += f('Loop from', num(c, 'sound.loopStart', { min: 0, unit: 's', step: 0.01, nullable: true, ph: 'start' })) + f('Loop to', num(c, 'sound.loopEnd', { min: 0, unit: 's', step: 0.01, nullable: true }));
+        h += f('Loops', num(c, 'sound.loopCount', { min: 0, step: 1 }) + '<span class="muted">0 = until a Devamp cue</span>');
+      }
       let m = f('Left / right', rng(c, 'sound.pan', -1, 1, 0.05, 'pan') + (c.sound.pan ? '<button data-act="centre">Centre</button>' : ''));
       m += f('Speed', rng(c, 'sound.rate', 0.5, 2, 0.05, 'rate'));
       m += f('', chk(c, 'sound.pitch', 'Pitch changes with speed') + '<span class="muted">off = same pitch</span>');
@@ -708,7 +741,7 @@ const Inspector = (() => {
     }
     if (c.kind === 'video') h += visual(c, show);
     if (c.kind === 'fade') {
-      const opts = [['', '(choose a cue)']].concat([...Model.walk(show.cues)].map(([x]) => x).filter(x => ['sound', 'video', 'group'].includes(x.kind) && x.id !== c.id).map(x => [x.id, (x.num ? x.num + ' ' : '') + Model.title(x, show)]));
+      const opts = [['', '(choose a cue)']].concat([...Model.all(show)].map(([x]) => x).filter(x => ['sound', 'video', 'group', 'mic'].includes(x.kind) && x.id !== c.id).map(x => [x.id, (x.num ? x.num + ' ' : '') + Model.title(x, show)]));
       h += '<div class="sec"></div>' + f('Fade', sel(c, 'fade.target', opts));
       h += f('Duration', num(c, 'fade.duration', { min: 0, unit: 's' }));
       h += f('Curve', sel(c, 'fade.shape', [['smooth', 'S-curve (smooth start and end)'], ['even', 'Even (steady in dB)'], ['linear', 'Straight line']]));
@@ -726,6 +759,7 @@ const Inspector = (() => {
     if (c.kind === 'group') {
       h += '<div class="sec"></div>' + f('Plays', sel(c, 'mode', [['all', 'Everything inside together'], ['playlist', 'One after another (playlist)'], ['random', 'One at random']]));
       if (c.mode === 'playlist') h += f('', chk(c, 'shuffle', 'Shuffle') + ' ' + chk(c, 'loopList', 'Loop until stopped'));
+      if (c.mode === 'playlist') h += f('Crossfade', num(c, 'xfade', { min: 0, unit: 's' }) + '<span class="muted">0 = one straight after another</span>');
       h += `<p class="muted" style="margin-top:8px">${{
         all: 'Every cue inside starts together when this group fires. Use each one’s delay to stagger them.',
         playlist: 'Plays the cues inside in order, each when the one before is done.',
@@ -733,7 +767,7 @@ const Inspector = (() => {
       }[c.mode || 'all']} Drag cues onto the middle of the group row to put them in.</p>`;
     }
     if (Model.control.includes(c.kind)) {
-      const opts = [['', '(choose a cue)']].concat([...Model.walk(show.cues)].map(([x]) => x).filter(x => x.id !== c.id).map(x => [x.id, (x.num ? x.num + ' ' : '') + Model.title(x, show)]));
+      const opts = [['', '(choose a cue)']].concat([...Model.all(show)].map(([x]) => x).filter(x => x.id !== c.id).map(x => [x.id, (x.num ? x.num + ' ' : '') + Model.title(x, show)]));
       h += '<div class="sec"></div>' + f('Target', sel(c, 'ctl.target', opts));
       if (c.kind === 'stop') h += f('Fade out over', num(c, 'ctl.fade', { min: 0, unit: 's', nullable: true, ph: 'its own' }));
       if (c.kind === 'arm') h += f('Does', sel(c, 'ctl.arm', [['true', 'Arm it'], ['false', 'Disarm it']], 'boolsel'));
@@ -781,6 +815,9 @@ const Inspector = (() => {
     m += '<p class="muted">These start the cue without moving the standby, in Run or Edit mode.</p>';
     return more('trig', 'Triggers' + (c.hotkey || c.midiIn || c.clockAt ? ' ●' : ''), m);
   }
+  let camList = [];
+  const loadCams = () => navigator.mediaDevices?.enumerateDevices().then(l => { const was = JSON.stringify(camList.map(d => d.deviceId + d.label)); camList = l.filter(d => d.kind === 'videoinput'); if (JSON.stringify(camList.map(d => d.deviceId + d.label)) !== was) UI.render(); }).catch(() => { });
+  setTimeout(loadCams, 600);
   let micList = [];
   const loadMics = () => Sound.inputs().then(l => { const was = JSON.stringify(micList.map(d => d.deviceId + d.label)); micList = l; if (JSON.stringify(l.map(d => d.deviceId + d.label)) !== was) UI.render(); });
   setTimeout(loadMics, 500);
@@ -813,6 +850,11 @@ const Inspector = (() => {
       h += f('Background', `<label><input type="checkbox" data-act="bg" ${v.bg ? 'checked' : ''}> Fill behind</label>${v.bg ? col(c, 'visual.bg') : ''}`);
     }
     if (v.content === 'colour') h += f('Colour', col(c, 'visual.colour'));
+    if (v.content === 'camera') {
+      h += f('Camera', `<select data-k="visual.camDevice" data-t="str"><option value="">Computer’s default camera</option>${camList.map(d => `<option value="${esc(d.deviceId)}" ${d.deviceId === v.camDevice ? 'selected' : ''}>${esc(d.label || 'Camera ' + d.deviceId.slice(0, 6))}</option>`).join('')}</select>${camList.some(d => d.label) ? '' : '<button data-act="camNames">Show names</button>'}`);
+      h += f('Fit', sel(c, 'visual.fit', [['fit', 'Fit (whole picture)'], ['fill', 'Fill (crop edges)'], ['stretch', 'Stretch']]));
+      h += `<p class="muted" style="margin-top:6px">Live video from a camera or capture device, until stopped. Chrome asks once to use the camera. Zoom, rotation and colour settings below work on it too.</p>`;
+    }
     if (v.content === 'spot') {
       h += f('Across', rng(c, 'visual.spot.x', 0, 1, 0.01, 'pct')) + f('Down', rng(c, 'visual.spot.y', 0, 1, 0.01, 'pct'));
       h += f('Size', rng(c, 'visual.spot.size', 0.02, 1, 0.01, 'pct')) + f('Softness', rng(c, 'visual.spot.soft', 0, 1, 0.01, 'pct'));
@@ -823,7 +865,7 @@ const Inspector = (() => {
         h += f('…to size', num(c, 'visual.spot.toSize', { min: 0.02, max: 1, step: 0.01, nullable: true, ph: 'same' }));
       }
     }
-    if (v.content === 'media') {
+    if (v.content === 'media' || v.content === 'camera') {
       let m = f('Zoom', pct(c, 'visual.zoom', 0.25, 4, 0.01)) + f('Across', rng(c, 'visual.x', -1, 1, 0.01, 'off')) + f('Down', rng(c, 'visual.y', -1, 1, 0.01, 'off'));
       m += f('', '<button data-act="resetview">Reset position</button>');
       m += f('Slow zoom over', num(c, 'visual.drift.time', { min: 0, unit: 's' }) + '<span class="muted">0 = stay still</span>');
@@ -852,7 +894,97 @@ const Inspector = (() => {
   // Changing one of these redraws the inspector (other fields appear or go)
   const RESHAPE = ['mode', 'midi.type', 'fade.changeView', 'armed', 'visual.drift.time', 'after', 'visual.content', 'visual.playSound', 'fade.stop', 'fade.changeSound', 'fade.changePicture', 'visual.spot.moveTime'];
 
+  /* ---------- the waveform ---------- */
+  const peaksCache = new Map();   // media id -> Float32Array of peaks
+  let decoder = null;
+  async function peaksOf(file) {
+    if (peaksCache.has(file)) return peaksCache.get(file);
+    const p = (async () => {
+      const url = await Store.url(file); if (!url) return null;
+      const buf = await (await fetch(url)).arrayBuffer();
+      decoder = decoder || new OfflineAudioContext(1, 1, 44100);
+      const ab = await decoder.decodeAudioData(buf);
+      const N = 1000, out = new Float32Array(N), step = ab.length / N;
+      for (let ch = 0; ch < ab.numberOfChannels; ch++) {
+        const d = ab.getChannelData(ch);
+        for (let i = 0; i < N; i++) { let m = 0; const a = Math.floor(i * step), b = Math.floor((i + 1) * step); for (let j = a; j < b; j += 4) { const v = Math.abs(d[j]); if (v > m) m = v; } if (m > out[i]) out[i] = m; }
+      }
+      return out;
+    })().catch(e => { console.warn('waveform', e); return null; });
+    peaksCache.set(file, p);
+    return p;
+  }
+  function waveform(root, c) {
+    const box = root.querySelector('[data-wave]'); if (!box) return;
+    const cv = box.querySelector('canvas'), s = c.sound, dur = s.duration;
+    let peaks = null, drag = null, lastPos = -1;
+    const W = () => cv.clientWidth, H = 74;
+    const tx = t => t / dur * W(), xt = x => clamp(x / W() * dur, 0, dur);
+    const handles = () => {
+      const l = [['start', s.start || 0, '#5FCF80'], ['end', s.end ?? dur, '#FF6B6B']];
+      if (Model.hasLoop(s)) l.push(['loopStart', s.loopStart ?? s.start ?? 0, '#FFB020'], ['loopEnd', s.loopEnd, '#FFB020']);
+      return l;
+    };
+    function draw(pos) {
+      const dpr = devicePixelRatio || 1, w = W();
+      cv.width = w * dpr; cv.height = H * dpr; cv.style.height = H + 'px';
+      const g = cv.getContext('2d'); g.scale(dpr, dpr);
+      g.fillStyle = '#16171A'; g.fillRect(0, 0, w, H);
+      if (Model.hasLoop(s)) { g.fillStyle = 'rgba(255,176,32,.16)'; g.fillRect(tx(s.loopStart ?? s.start ?? 0), 0, tx(s.loopEnd) - tx(s.loopStart ?? s.start ?? 0), H); }
+      if (peaks) {
+        const a = tx(s.start || 0), b = tx(s.end ?? dur);
+        for (let x = 0; x < w; x++) {
+          const p = peaks[Math.floor(x / w * peaks.length)] || 0, hh = Math.max(1, p * (H - 8));
+          g.fillStyle = x >= a && x <= b ? '#6F9BC4' : '#3A4552';
+          g.fillRect(x, (H - hh) / 2, 1, hh);
+        }
+      } else { g.fillStyle = '#8E8C86'; g.font = '12px system-ui'; g.fillText('Reading the sound…', 8, H / 2 + 4); }
+      for (const [k, t, col] of handles()) {
+        const x = Math.round(tx(t)) + 0.5;
+        g.strokeStyle = col; g.lineWidth = 2; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke();
+        g.fillStyle = col; const lab = { start: 'S', end: 'E', loopStart: '⟲', loopEnd: '⟳' }[k];
+        const bx = k === 'end' || k === 'loopEnd' ? x - 14 : x; g.fillRect(bx, 0, 14, 14);
+        g.fillStyle = '#1C1D20'; g.font = 'bold 10px system-ui'; g.fillText(lab, bx + 3.5, 10.5);
+      }
+      if (pos != null && pos >= 0) { g.fillStyle = '#fff'; g.fillRect(Math.round(tx(pos)), 0, 1, H); }
+    }
+    const playPos = () => { const r = Engine.runs.find(x => x.alive && x.cue === c && x.snd?.el); return r ? r.snd.el.currentTime : -1; };
+    peaksOf(s.file).then(p => { peaks = p; draw(playPos()); });
+    draw(playPos());
+    (function loop() {
+      if (!cv.isConnected) return;
+      const p = playPos();
+      if (!drag && Math.abs(p - lastPos) > 0.02) { lastPos = p; draw(p); }
+      requestAnimationFrame(loop);
+    })();
+    const setVal = (k, v) => {
+      const st = s.start || 0, en = s.end ?? dur, ls = s.loopStart ?? st, le = s.loopEnd, gap = 0.05;
+      if (k === 'start') v = clamp(v, 0, (Model.hasLoop(s) ? ls : en) - gap);
+      if (k === 'end') v = clamp(v, (Model.hasLoop(s) ? le : st) + gap, dur);
+      if (k === 'loopStart') v = clamp(v, st, le - gap);
+      if (k === 'loopEnd') v = clamp(v, ls + gap, en);
+      v = Math.round(v * 100) / 100;
+      s[k] = k === 'end' && v >= dur - 0.01 ? null : v;
+      const inp = root.querySelector(`[data-k="sound.${k}"]`); if (inp) inp.value = s[k] ?? '';
+    };
+    cv.addEventListener('pointerdown', e => {
+      const r = cv.getBoundingClientRect(), x = e.clientX - r.left;
+      let best = null, bd = 9;
+      for (const [k, t] of handles()) { const d = Math.abs(tx(t) - x); if (d < bd) { bd = d; best = k; } }
+      if (!best) return;
+      UI.snapshot(); drag = best; cv.setPointerCapture(e.pointerId); e.preventDefault();
+    });
+    cv.addEventListener('pointermove', e => {
+      const r = cv.getBoundingClientRect(), x = e.clientX - r.left;
+      if (!drag) { let near = false; for (const [, t] of handles()) if (Math.abs(tx(t) - x) < 9) near = true; cv.style.cursor = near ? 'ew-resize' : 'default'; return; }
+      setVal(drag, xt(x)); draw(playPos());
+    });
+    const up = () => { if (!drag) return; drag = null; UI.changed(false); };
+    cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  }
+
   function wire(root, c) {
+    waveform(root, c);
     let snapped = false;
     root.addEventListener('focusin', e => { if (e.target.dataset.k && !snapped) { UI.snapshot(); snapped = true; } });
     root.addEventListener('pointerdown', e => { if (e.target.dataset?.k && !snapped) { UI.snapshot(); snapped = true; } });
@@ -871,10 +1003,11 @@ const Inspector = (() => {
       if (k === 'fade.target' && v === '') v = null;
       if (k === 'clock' && v === '') v = null;
       if (k === 'ctl.target' && v === '') v = null;
+      if (k === 'visual.camDevice') c.visual.camName = v ? el.selectedOptions[0].textContent : '';
       if (k === 'mic.device') c.mic.deviceName = v ? el.selectedOptions[0].textContent : '';
       if (k === 'midi.channel') v = clamp(Math.round(v) || 1, 1, 16);
       if (k === 'midi.a' || k === 'midi.b') v = clamp(Math.round(v) || 0, 0, 127);
-      if (k.endsWith('plays')) v = Math.max(0, Math.round(v));
+      if (k.endsWith('plays') || k === 'sound.loopCount') v = Math.max(0, Math.round(v));
       set(c, k, v);
       if (el.dataset.fmt) el.nextElementSibling.textContent = fmtVal(v, el.dataset.fmt);
       liveApply(c, k);
@@ -882,7 +1015,16 @@ const Inspector = (() => {
       UI.changed(reshape);
     };
     root.addEventListener('input', e => { if (e.target.type !== 'checkbox' && e.target.tagName !== 'SELECT') onInput(e); });
-    root.addEventListener('change', e => { if (e.target.type === 'checkbox' || e.target.tagName === 'SELECT') onInput(e); });
+    root.addEventListener('change', e => {
+      if (e.target.dataset.actSel === 'movelist') {   // move a top-level cue to another cue list
+        const to = +e.target.value, from = Model.listOf(UI.show, c.id);
+        UI.snapshot(); from.splice(from.findIndex(x => x.id === c.id), 1); UI.show.lists[to].cues.push(c);
+        toast('Moved to ' + UI.show.lists[to].name, 2500);
+        if (Engine.standby === c.id) Engine.standby = UI.show.cues[0]?.id || null;
+        return UI.changed(true);
+      }
+      if (e.target.type === 'checkbox' || e.target.tagName === 'SELECT') onInput(e);
+    });
     // Hotkey: click the box, press a key
     root.addEventListener('keydown', e => {
       const hk = e.target.closest('[data-hotkey]'); if (!hk) return;
@@ -892,7 +1034,7 @@ const Inspector = (() => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.key.length !== 1) return toast('Use a single letter, number or symbol key.');
       const k = e.key.toLowerCase();
       if (Triggers.RESERVED.has(k)) return toast(`${Triggers.keyName(k)} is already used by Standby AV. Pick another key.`);
-      const other = [...Model.walk(UI.show.cues)].map(([x]) => x).find(x => x.hotkey === k && x.id !== c.id);
+      const other = [...Model.all(UI.show)].map(([x]) => x).find(x => x.hotkey === k && x.id !== c.id);
       UI.snapshot(); c.hotkey = k; UI.changed(true);
       if (other) toast(`${Triggers.keyName(k)} also starts ${other.num || ''} ${Model.title(other, UI.show)}. Both will start.`, 4000);
     }, true);
@@ -912,6 +1054,8 @@ const Inspector = (() => {
       if (a === 'down') return UI.nudge(c.id, 1);
       if (a === 'out') return UI.outOfGroup(c.id);
       if (a === 'nocolor') { UI.snapshot(); c.color = null; return UI.changed(true); }
+      if (a === 'addloop') { UI.snapshot(); const s = c.sound, a0 = s.start || 0, b0 = s.end ?? s.duration; Object.assign(s, { loopStart: +(a0 + (b0 - a0) / 3).toFixed(2), loopEnd: +(a0 + (b0 - a0) * 2 / 3).toFixed(2), loopCount: 0 }); return UI.changed(true); }
+      if (a === 'noloop') { UI.snapshot(); Object.assign(c.sound, { loopStart: null, loopEnd: null }); return UI.changed(true); }
       if (a === 'nokey') { UI.snapshot(); c.hotkey = ''; return UI.changed(true); }
       if (a === 'noclock') { UI.snapshot(); c.clockAt = ''; return UI.changed(true); }
       if (a === 'nomidi') { UI.snapshot(); c.midiIn = null; return UI.changed(true); }
@@ -924,6 +1068,7 @@ const Inspector = (() => {
       if (a === 'midiAllow') return Midi.enable().then(() => UI.render());
       if (a === 'midiSettings') return UI.openMidi();
       if (a === 'micNames') return Sound.unlockNames().then(loadMics);
+      if (a === 'camNames') return navigator.mediaDevices.getUserMedia({ video: true }).then(st => { st.getTracks().forEach(t => t.stop()); loadCams(); }).catch(() => toast('Chrome didn’t allow the camera.'));
       if (a === 'centre') { UI.snapshot(); c.sound.pan = 0; liveApply(c, 'sound.pan'); return UI.changed(true); }
       if (a === 'resetview') { UI.snapshot(); Object.assign(c.visual, { zoom: 1, x: 0, y: 0, rotate: 0, flipH: false, flipV: false }); liveApply(c, 'visual.zoom'); return UI.changed(true); }
       if (a === 'resetlook') { UI.snapshot(); Object.assign(c.visual, { bright: 1, contrast: 1, sat: 1, tint: null }); return UI.changed(true); }

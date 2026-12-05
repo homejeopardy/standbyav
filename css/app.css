@@ -182,3 +182,17 @@ footer.status button.deck.on{color:var(--ink)}
 .row .nm .tag.key{color:#D8D8D8;border-color:#55575E}
 .row.disarmed .nm,.row.disarmed .num{opacity:.45;text-decoration:line-through}
 .row.paused .len{color:var(--standby)}
+/* cue list tabs */
+.ltabs{display:flex;gap:4px;align-items:center;padding:6px 12px 0;position:sticky;top:0;z-index:3;background:var(--bg);border-bottom:1px solid var(--line);overflow-x:auto}
+.ltabs button{border-radius:6px 6px 0 0;border-bottom:0;padding:5px 12px;font-size:13px;white-space:nowrap;background:transparent;color:var(--dim)}
+.ltabs button.on{background:#2A2B30;color:var(--ink);font-weight:700}
+.ltabs .ldel{margin-left:auto;font-size:12px}
+.ltabs .dot{display:inline-block;vertical-align:1px}
+.ltabs .lrename{width:150px;padding:4px 8px;font-size:13px}
+.ltabs + .lhead{top:36px}
+/* waveform */
+.insp .wave{margin:6px 0 4px}
+.insp .wave canvas{display:block;width:100%;height:74px;border-radius:6px;touch-action:none}
+.insp .wave .wl{display:flex;justify-content:space-between;align-items:center;font-size:11.5px;color:var(--dim);margin-top:4px;gap:6px}
+.insp .wave .wl b{display:inline-block;width:14px;text-align:center;color:#1C1D20;border-radius:2px;font-size:10px}
+.insp .wave .ws{background:#5FCF80}.insp .wave .we{background:#FF6B6B}.insp .wave .wlp{background:#FFB020}

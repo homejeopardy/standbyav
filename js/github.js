@@ -38,7 +38,7 @@ const GH = (() => {
 
   function mediaIds(show) {
     const ids = new Set();
-    for (const [c] of Model.walk(show.cues)) { if (c.sound?.file) ids.add(c.sound.file); if (c.visual?.file) ids.add(c.visual.file); }
+    for (const [c] of Model.all(show)) { if (c.sound?.file) ids.add(c.sound.file); if (c.visual?.file) ids.add(c.visual.file); }
     return [...ids];
   }
   async function listDir(dir) {
@@ -92,7 +92,7 @@ const GH = (() => {
       const r = await gh('/contents/media/' + encodeURIComponent(id), { raw: true, allow404: true });
       if (!r) { missing.push(id); continue; }
       const blob = await r.blob();
-      const nm = [...Model.walk(show.cues)].map(([c]) => c.sound?.file === id ? c.sound.fileName : c.visual?.file === id ? c.visual.fileName : null).find(Boolean) || id;
+      const nm = [...Model.all(show)].map(([c]) => c.sound?.file === id ? c.sound.fileName : c.visual?.file === id ? c.visual.fileName : null).find(Boolean) || id;
       await Store.putMediaBlob(id, nm, new Blob([blob], { type: Media.typeFor((id.match(/\.[a-z0-9]+$/i) || [''])[0]) }));
     }
     await Store.putShow(show);

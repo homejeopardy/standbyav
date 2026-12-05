@@ -70,7 +70,7 @@ const Deck = (() => {
     } catch (e) { saveError = true; toast('Couldn’t save to GitHub: ' + e.message, 6000); }
     saving = false; send();
   }
-  const numbered = show => [...Model.walk(show.cues)].map(([c]) => c).filter(c => c.num);
+  const numbered = show => [...Model.all(show)].map(([c]) => c).filter(c => c.num);
   function state() {
     const show = Engine.show;
     const base = { type: 'state', focused: document.hasFocus(), activated: !!navigator.userActivation?.hasBeenActive };
@@ -144,7 +144,7 @@ const Deck = (() => {
         Engine.standby = show.cues[j]?.id || null; break;
       }
       case 'top': Engine.standby = show.cues[0]?.id || null; break;
-      case 'standby': { const c = byNum(m.num); if (c) Engine.standby = topOf(c.id).id; else toast('No cue numbered ' + m.num); break; }
+      case 'standby': { const c = byNum(m.num); if (c) { const li = Model.listIndexOf(show, c.id); if (li >= 0) { Engine.setList(li); UI.render(); } Engine.standby = topOf(c.id).id; } else toast('No cue numbered ' + m.num); break; }
       case 'play': case 'toggle': case 'stop': {
         const c = byNum(m.num); if (!c) { toast('No cue numbered ' + m.num); break; }
         const runs = Engine.runs.filter(r => r.alive && r.cue.id === c.id);

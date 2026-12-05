@@ -129,7 +129,7 @@ const Mapping = (() => {
 
   function deleteBoxes(ids) {
     st().surfaces = st().surfaces.filter(s => !ids.includes(s.id));
-    for (const [c] of Model.walk(show().cues)) if (c.visual && ids.includes(c.visual.surface)) c.visual.surface = null;
+    for (const [c] of Model.all(show())) if (c.visual && ids.includes(c.visual.surface)) c.visual.surface = null;
   }
 
   function drawHandles() {

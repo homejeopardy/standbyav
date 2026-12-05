@@ -70,7 +70,7 @@ const Store = (() => {
     deleteShow: id => tx('shows', 'readwrite', s => s.delete(id)),
     async listShows() {
       const all = (await tx('shows', 'readonly', s => s.getAll())) || [];
-      return all.map(s => ({ id: s.id, name: s.name, modified: s.modified || 0, cues: (s.cues || []).length }))
+      return all.map(s => ({ id: s.id, name: s.name, modified: s.modified || 0, cues: s.lists ? s.lists.reduce((n, l) => n + l.cues.length, 0) : (s.cues || []).length }))
         .sort((a, b) => b.modified - a.modified);
     },
     /** Saves a file; its id is a hash of its contents, so the same file is only stored once. */
