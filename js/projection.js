@@ -79,7 +79,9 @@ const Projection = (() => {
         playing: v.isMovie && !r.vis.ended && !r.paused, opacity: r.vis.opacity, fit: v.fit, text: v.text, textSize: v.textSize,
         textColor: v.textColor, align: v.align, bg: v.bg, colour: v.colour, spot: r.vis.spot, soft: v.spot.soft,
         view: r.vis.view || { zoom: 1, x: 0, y: 0 }, rotate: v.rotate || 0, flipH: !!v.flipH, flipV: !!v.flipV,
-        bright: v.bright ?? 1, contrast: v.contrast ?? 1, sat: v.sat ?? 1, tint: v.tint, tintAmt: v.tintAmt ?? 0.4, rate: v.rate || 1, stream: r.vis.stream || null });
+        bright: v.bright ?? 1, contrast: v.contrast ?? 1, sat: v.sat ?? 1, tint: v.tint, tintAmt: v.tintAmt ?? 0.4, rate: v.rate || 1, stream: r.vis.stream || null,
+        blur: v.blur || 0, invert: v.invert || 0, sepia: v.sepia || 0, hue: v.hue || 0, shape: v.shape || 'none', vignette: v.vignette || 0, crop: v.crop || null,
+        motion: v.textMotion || 'none', time: v.textTime || 10, loop: !!v.textLoop, t: ((r.paused ? r.pausedAt : now()) - r.vis.mediaT0) / 1000 });
     }
     return out;
   }

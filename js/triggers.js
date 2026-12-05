@@ -33,19 +33,39 @@ const Triggers = (() => {
     if (Midi.matches(ctl.panic, m)) Engine.panic();
     for (const c of all()) if (c.midiIn && Midi.matches(c.midiIn, m)) Engine.trigger(c.id);
   });
+  /* ---------- MIDI Show Control in ----------
+     From a lighting desk: GO (with or without a cue number), STOP, RESUME, LOAD, ALL OFF, RESET. */
+  Midi.onRaw(d => {
+    const s = show(); if (!s || $('#app').hidden) return;
+    const cfg = s.settings.mscIn; if (!cfg?.on) return;
+    const m = Midi.parseMsc(d); if (!m) return;
+    if (m.dev !== 127 && cfg.dev !== 127 && m.dev !== cfg.dev) return;
+    const byNum = q => q && all().find(c => String(c.num) === q);
+    const c = byNum(m.q);
+    switch (m.cmd) {
+      case 1: if (m.q) { if (c) Engine.trigger(c.id); } else $('#go').click(); break;   // GO
+      case 2: if (c) Engine.runs.filter(r => r.alive && r.cue.id === c.id).forEach(r => Engine.stop(r)); else Engine.pauseAll(); break;   // STOP
+      case 3: if (c) Engine.runs.filter(r => r.alive && r.cue.id === c.id).forEach(Engine.resumeRun); else Engine.resumeAll(); break;   // RESUME
+      case 5: if (c) Engine.standby = c.id; break;   // LOAD
+      case 8: Engine.panic(true); break;   // ALL OFF
+      case 10: Engine.panic(true); if (s.cues[0]) Engine.standby = s.cues[0].id; break;   // RESET
+    }
+  });
+
   /** Ask for MIDI once a show uses it. */
   let asked = false;
   function usesMidi() {
     const s = show(); if (!s) return false;
     const ctl = s.settings.midiCtl || {};
-    return !!(ctl.go || ctl.pause || ctl.panic) || all().some(c => c.kind === 'midi' || c.midiIn);
+    return !!(ctl.go || ctl.pause || ctl.panic) || !!s.settings.mscIn?.on || all().some(c => c.kind === 'midi' || c.kind === 'midifile' || c.midiIn);
   }
+  const usesSysex = () => { const s = show(); return !!s && (!!s.settings.mscIn?.on || all().some(c => c.kind === 'midi' && c.midi.type === 'msc')); };
 
   /* ---------- time of day ---------- */
   const fired = new Set();
   function tick() {
     const s = show(); if (!s) return;
-    if (!asked && usesMidi() && Midi.supported) { asked = true; Midi.enable(); }
+    if (!asked && usesMidi() && Midi.supported) { asked = true; Midi.enable({ sysex: usesSysex() }); }
     const d = new Date();
     const hm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
     const hms = hm + ':' + String(d.getSeconds()).padStart(2, '0');
@@ -62,5 +82,5 @@ const Triggers = (() => {
   function shift(d, sec) { const x = new Date(d.getTime() + sec * 1000); return [x.getHours(), x.getMinutes(), x.getSeconds()].map(n => String(n).padStart(2, '0')).join(':'); }
   setInterval(tick, 1000);
 
-  return { key, RESERVED, keyName, usesMidi };
+  return { key, RESERVED, keyName, usesMidi, rearm() { asked = false; } };
 })();

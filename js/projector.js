@@ -30,9 +30,10 @@
     const content = document.createElement('div'); content.className = 'content';
     const dim = document.createElement('div'); dim.className = 'dim';
     const grid = document.createElement('div'); grid.className = 'grid';
-    warp.append(content, dim, grid);
+    const edge = document.createElement('div'); edge.className = 'edge';
+    warp.append(content, dim, edge, grid);
     stage.insertBefore(warp, masks);
-    B = { warp, content, dim, grid, layers: new Map(), csig: '', gsig: '' };
+    B = { warp, content, dim, edge, grid, layers: new Map(), csig: '', gsig: '', esig: '' };
     boxes.set(id, B);
     return B;
   }
@@ -58,10 +59,10 @@
       media.play().catch(() => { });
       el.appendChild(media);
     }
-    let tint = null;
-    if (media) { tint = document.createElement('i'); tint.className = 'tint'; el.appendChild(tint); }
+    let tint = null, vig = null;
+    if (media) { tint = document.createElement('i'); tint.className = 'tint'; vig = document.createElement('i'); vig.className = 'vig'; el.append(tint, vig); }
     B.content.appendChild(el);
-    L = { el, media, tint, key, sig: '', lsig: '' };
+    L = { el, media, tint, vig, key, sig: '', lsig: '' };
     B.layers.set(it.iid, L);
     return L;
   }
@@ -94,7 +95,8 @@
      sized to the box (swapped for a quarter turn), so Fit and Fill still work when rotated. */
   function look(L, it, w, h) {
     const vw = it.view || { zoom: 1, x: 0, y: 0 };
-    const sig = [w, h, vw.zoom.toFixed(4), vw.x.toFixed(4), vw.y.toFixed(4), it.rotate, it.flipH, it.flipV, it.bright, it.contrast, it.sat, it.tint, it.tintAmt].join('|');
+    const sig = [w, h, vw.zoom.toFixed(4), vw.x.toFixed(4), vw.y.toFixed(4), it.rotate, it.flipH, it.flipV, it.bright, it.contrast, it.sat, it.tint, it.tintAmt,
+      it.blur, it.invert, it.sepia, it.hue, it.shape, it.vignette, JSON.stringify(it.crop)].join('|');
     if (sig === L.lsig) return;
     L.lsig = sig;
     const m = L.media.style, quarter = it.rotate === 90 || it.rotate === 270;
@@ -105,8 +107,53 @@
     if (it.bright !== 1) f.push(`brightness(${it.bright})`);
     if (it.contrast !== 1) f.push(`contrast(${it.contrast})`);
     if (it.sat !== 1) f.push(`saturate(${it.sat})`);
+    if (it.blur > 0) f.push(`blur(${(it.blur * h / 100).toFixed(2)}px)`);
+    if (it.invert > 0) f.push(`invert(${it.invert})`);
+    if (it.sepia > 0) f.push(`sepia(${it.sepia})`);
+    if (it.hue) f.push(`hue-rotate(${it.hue}deg)`);
     m.filter = f.join(' ');
+    // Shape and crop: cut the picture to a circle, oval, rounded box, or trim its edges
+    const c = it.crop || {}, pc = v => ((v || 0) * 100).toFixed(2) + '%';
+    const ins = `inset(${pc(c.t)} ${pc(c.r)} ${pc(c.b)} ${pc(c.l)}`;
+    m.clipPath = it.shape === 'circle' ? 'circle(closest-side)' : it.shape === 'oval' ? 'ellipse(closest-side farthest-side)'
+      : it.shape === 'rounded' ? ins + ' round 6%)' : (c.t || c.r || c.b || c.l) ? ins + ')' : '';
+    if (L.vig) L.vig.style.background = it.vignette > 0 ? `radial-gradient(ellipse at center, transparent ${Math.round(70 - it.vignette * 50)}%, rgba(0,0,0,${Math.min(1, it.vignette * 1.2).toFixed(2)}) 100%)` : 'none';
     if (L.tint) { L.tint.style.background = it.tint || 'transparent'; L.tint.style.opacity = it.tint ? it.tintAmt : 0; }
+  }
+
+  /* Moving text: rolls up like credits, crawls across like a news ticker, or types itself out.
+     it.t is seconds since the cue started (it stops while paused); it.time is one pass. */
+  function moveText(L, it, w, h) {
+    const dur = Math.max(0.5, it.time || 10);
+    let k = it.t / dur;
+    if (it.loop) k = k % 1; else k = Math.min(k, 1);
+    const tx = L.tx;
+    if (it.motion === 'roll') { const th = tx.offsetHeight; tx.style.transform = `translateY(${(h - (h + th) * k).toFixed(1)}px)`; }
+    else if (it.motion === 'crawl') { const tw = tx.offsetWidth; tx.style.transform = `translate(${(w - (w + tw) * k).toFixed(1)}px,-50%)`; }
+    else if (it.motion === 'type') {
+      const all = it.text || '', n = Math.floor(all.length * Math.min(1, k * (it.loop ? 1.25 : 1)));
+      const shown = all.slice(0, n);
+      if (tx.textContent !== shown) tx.textContent = shown;
+      tx.style.top = '50%'; tx.style.transform = 'translateY(-50%)';
+    }
+  }
+
+  /* Soft edges, where two projectors overlap: each side of the box fades to black over the
+     overlap, on a curve that makes the two pictures add up to an even brightness. */
+  function edges(B, sf) {
+    const e = sf.blend || {};
+    const sig = JSON.stringify([e.l, e.r, e.t, e.b, e.curve]);
+    if (sig === B.esig) return;
+    B.esig = sig;
+    const g = e.curve || 2.2, layers = [];
+    const ramp = (dir, wdt) => {
+      if (!(wdt > 0)) return;
+      const stops = [];
+      for (let i = 0; i <= 10; i++) { const x = i / 10; stops.push(`rgba(0,0,0,${(1 - Math.pow(x, 1 / g)).toFixed(3)}) ${(x * wdt * 100).toFixed(2)}%`); }
+      layers.push(`linear-gradient(${dir}, ${stops.join(', ')}, transparent ${(wdt * 100).toFixed(2)}%)`);
+    };
+    ramp('to right', e.l); ramp('to left', e.r); ramp('to bottom', e.t); ramp('to top', e.b);
+    B.edge.style.background = layers.join(', ') || 'none';
   }
 
   function render(st) {
@@ -135,12 +182,14 @@
         const L = layerFor(B, it);
         L.el.style.zIndex = z + 1;
         L.el.style.opacity = it.opacity.toFixed(3);
-        const sig = JSON.stringify([it.content, it.fit, it.text, it.textSize, it.textColor, it.align, it.bg, it.colour, h]);
+        const moving = it.content === 'text' && it.motion && it.motion !== 'none';
+        const sig = JSON.stringify([it.content, it.fit, it.text, it.textSize, it.textColor, it.align, it.bg, it.colour, h, it.motion]);
         if (sig !== L.sig) {
           L.sig = sig;
-          L.el.className = 'item ' + (it.content === 'text' ? 'text' : '') + ' ' + (it.fit || '');
+          L.el.className = 'item ' + (it.content === 'text' ? 'text' : '') + ' ' + (it.fit || '') + (moving ? ' moving ' + it.motion : '');
           if (it.content === 'text') {
-            L.el.textContent = it.text || '';
+            if (moving) { L.el.innerHTML = ''; L.tx = document.createElement('span'); L.tx.className = 'tx'; L.el.appendChild(L.tx); L.tx.textContent = it.motion === 'type' ? '' : it.text || ''; }
+            else { L.tx = null; L.el.textContent = it.text || ''; }
             L.el.style.fontSize = (it.textSize * h) + 'px';
             L.el.style.color = it.textColor;
             L.el.style.background = it.bg || 'transparent';
@@ -149,6 +198,7 @@
           } else if (it.content === 'colour') L.el.style.background = it.colour;
         }
         if (it.content === 'spot') L.el.style.background = spotCss(it.spot, it.soft, h);
+        if (moving && L.tx) moveText(L, it, w, h);
         const v = L.media;
         if (v) look(L, it, w, h);
         if (v && it.isMovie) {
@@ -162,6 +212,7 @@
       // Blackout and brightness dim the pictures but not the test grid
       const b = sf.brightness ?? 1;
       B.dim.style.opacity = (1 - (1 - st.blackout) * b).toFixed(3);
+      edges(B, sf);
       drawGrid(B, w, h, sf.name, !!bx.grid);
     });
     for (const [id, B] of boxes) if (!seenBoxes.has(id)) {

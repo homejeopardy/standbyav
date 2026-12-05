@@ -67,17 +67,18 @@ const UI = (() => {
     render();
     Store.persist();
     Projection.loadScreens(false).then(() => render());
+    Triggers.rearm(); TC.apply();
   }
 
   async function checkMissing() {
     missing = new Set();
     for (const [c] of Model.all(show)) {
-      const f = c.sound?.file || (c.visual?.content === 'media' ? c.visual.file : null);
+      const f = c.sound?.file || c.midifile?.file || (c.visual?.content === 'media' ? c.visual.file : null);
       if (f && !(await Store.hasMedia(f))) missing.add(f);
     }
   }
-  const fileOf = c => c.kind === 'sound' ? c.sound.file : (c.kind === 'video' && c.visual.content === 'media') ? c.visual.file : null;
-  const isMissing = c => { const f = fileOf(c); return c.kind === 'sound' || (c.kind === 'video' && c.visual.content === 'media') ? (!f || missing.has(f)) : false; };
+  const fileOf = c => c.kind === 'sound' ? c.sound.file : c.kind === 'midifile' ? c.midifile.file : (c.kind === 'video' && c.visual.content === 'media') ? c.visual.file : null;
+  const isMissing = c => { const f = fileOf(c); return c.kind === 'sound' || c.kind === 'midifile' || (c.kind === 'video' && c.visual.content === 'media') ? (!f || missing.has(f)) : false; };
 
   /* ---------- editing, undo, saving ---------- */
 
@@ -132,6 +133,7 @@ const UI = (() => {
   function addCue(kind) {
     if (kind === 'sound') { pendingAdd = 'sound'; pickFiles('audio/*,.wav,.aif,.aiff,.mp3,.m4a,.flac'); return; }
     if (kind === 'video-media') { pendingAdd = 'video'; pickFiles('video/*,image/*,.mov,.mp4,.m4v'); return; }
+    if (kind === 'midifile') { pendingAdd = 'midifile'; pickFiles('.mid,.midi,audio/midi'); return; }
     snapshot();
     let c;
     if (kind.startsWith('video-')) {
@@ -186,6 +188,11 @@ const UI = (() => {
   };
 
   async function describe(file) {
+    if (/\.midi?$/i.test(file.name)) {   // a MIDI file: kept like any other file, timed by reading it
+      const m = await Store.addMedia(file); missing.delete(m.id);
+      let duration = null; try { duration = Midi.parseFile(await file.arrayBuffer()).duration; } catch (e) { return null; }
+      return { kind: 'midi', id: m.id, name: file.name, size: m.size, duration };
+    }
     const kind = Media.kind(file.name) || (file.type.startsWith('audio') ? 'audio' : file.type.startsWith('video') ? 'video' : file.type.startsWith('image') ? 'image' : null);
     if (!kind) return null;
     const m = await Store.addMedia(file);
@@ -207,7 +214,10 @@ const UI = (() => {
       if (!info) { skipped.push(f.name); continue; }
       if (info.kind !== 'image' && info.duration == null) unplayable.push(f.name);
       let c;
-      if (info.kind === 'audio') {
+      if (info.kind === 'midi') {
+        c = Model.newCue('midifile');
+        Object.assign(c.midifile, { file: info.id, fileName: info.name, duration: info.duration });
+      } else if (info.kind === 'audio') {
         c = Model.newCue('sound');
         Object.assign(c.sound, { file: info.id, fileName: info.name, duration: info.duration });
       } else {
@@ -227,9 +237,12 @@ const UI = (() => {
   async function replaceFile(id, file) {
     const c = Model.find(show, id); if (!c) return;
     const info = await describe(file);
-    if (!info) return toast('That isn’t a sound, video or picture file.');
+    if (!info) return toast('That isn’t a sound, video, picture or MIDI file.');
     snapshot();
-    if (c.kind === 'sound') {
+    if (c.kind === 'midifile') {
+      if (info.kind !== 'midi') return toast('A MIDI file cue needs a .mid file.');
+      Object.assign(c.midifile, { file: info.id, fileName: info.name, duration: info.duration });
+    } else if (c.kind === 'sound') {
       if (info.kind !== 'audio' && info.kind !== 'video') return toast('A sound cue needs a sound file.');
       Object.assign(c.sound, { file: info.id, fileName: info.name, duration: info.duration });
     } else {
@@ -594,7 +607,7 @@ const UI = (() => {
     const p = Sound.prefs;
     const dev = p.deviceLabel || 'Default output';
     if (!Sound.ready) $('#outStatus').innerHTML = `<span class="dot warn"></span>Sound starts on the first GO · ${esc(dev)}`;
-    else $('#outStatus').innerHTML = `<span class="dot${Sound.channels < 4 ? ' warn' : ''}"></span>${esc(dev)} · ${Sound.channels < 4 ? (Sound.channels + (Sound.channels === 1 ? ' output' : ' outputs') + ': monitors are silent') : 'mains 1–2, monitors 3–4'}`;
+    else $('#outStatus').innerHTML = `<span class="dot${Sound.channels < 4 ? ' warn' : ''}"></span>${esc(dev)} · ${Sound.channels < 4 ? (Sound.channels + (Sound.channels === 1 ? ' output' : ' outputs') + ': monitors are silent') : 'mains 1–2, monitors 3–4' + (Sound.channels > 4 ? ' · ' + Sound.channels + ' outputs' : '')}`;
     $('#mtrNWrap').hidden = Sound.ready && Sound.channels < 4;
   }
 
@@ -749,7 +762,7 @@ const UI = (() => {
       $('#setBody').oninput = null;
       $('#setBody').onchange = e => { if (e.target.dataset.colset) setCol(e.target.dataset.colset, e.target.checked); };
       $('#setSound').onclick = () => { $('#setDlg').close(); $('#soundBtn').click(); };
-      return $('#setDlg').showModal();
+      return $('#setDlg').open || $('#setDlg').showModal();
     }
     const st = show.settings;
     const d = st.defaults || { soundDb: 0, soundFadeIn: 0, soundFadeOut: 0, picFadeIn: 0, picFadeOut: 1, numStep: 1 };
@@ -770,7 +783,18 @@ const UI = (() => {
       <div class="f"><span></span><div class="in">${COLS.map(([k, l]) => `<label><input type="checkbox" data-colset="${k}" ${hiddenCols.has(k) ? '' : 'checked'}> ${l}</label>`).join(' ')}</div></div>
       <div class="h">SHOW</div>
       <div class="f"><span></span><div class="in"><button id="setMidi">MIDI…</button><button id="setClock">Show clock sections…</button></div></div>
+      <div class="h">TIMECODE IN</div>
+      <div class="f"><span>Listen to</span><div class="in"><select id="tcSrc">${[['off', 'Nothing (off)'], ['mtc', 'MIDI timecode (MTC)'], ['ltc', 'Audio timecode (LTC) on a sound input']].map(([v, l]) => `<option value="${v}" ${(st.timecode?.source || 'off') === v ? 'selected' : ''}>${l}</option>`).join('')}</select><b id="tcNow" class="tcnow"></b></div></div>
+      ${st.timecode?.source === 'ltc' ? `<div class="f"><span>Input</span><div class="in"><select id="tcIn"><option value="">Computer’s default input</option></select></div></div>` : ''}
+      <div class="f"><span></span><div class="in"><span class="muted">Give cues a timecode in their Triggers tab. They start when the timecode passes it.</span></div></div>
+      <div class="h">MIDI SHOW CONTROL IN</div>
+      <div class="f"><span></span><div class="in"><label><input type="checkbox" id="mscOn" ${st.mscIn?.on ? 'checked' : ''}> Do what MSC from a lighting desk says</label> <label>Device ID <input type="number" id="mscDev" min="0" max="127" step="1" value="${st.mscIn?.dev ?? 127}" style="width:64px"></label></div></div>
+      <div class="f"><span></span><div class="in"><span class="muted">GO (with a cue number, starts that cue), STOP, RESUME, LOAD (moves the standby), ALL OFF and RESET. 127 = answer any device ID.</span></div></div>
+      <div class="h">SCRIPT CUES</div>
+      <div class="f"><span></span><div class="in"><label><input type="checkbox" id="scriptsOn" ${Engine.scriptsOn ? 'checked' : ''}> Run this show’s script cues on this computer</label><span class="muted">off until you turn it on, as a show from someone else could carry a script</span></div></div>
     </div>`;
+    $('#setBody').insertAdjacentHTML('beforeend', remoteHtml());
+    wireRemote();
     const body = $('#setBody');
     body.onfocusin = () => snapshot();
     body.oninput = e => {
@@ -785,7 +809,46 @@ const UI = (() => {
     $('#setSound').onclick = () => { $('#setDlg').close(); $('#soundBtn').click(); };
     $('#setMidi').onclick = () => { $('#setDlg').close(); openMidi(); };
     $('#setClock').onclick = () => { $('#setDlg').close(); openClockDlg(); };
-    $('#setDlg').showModal();
+    const tcSet = patch => { snapshot(); st.timecode = Object.assign({ source: 'off', input: '', fps: 30 }, st.timecode || {}, patch); changed(false); TC.apply(); };
+    $('#tcSrc').onchange = e => { tcSet({ source: e.target.value }); openSettings(); };
+    if ($('#tcIn')) Sound.inputs().then(l => { $('#tcIn').innerHTML += l.map(d => `<option value="${esc(d.deviceId)}" ${d.deviceId === st.timecode?.input ? 'selected' : ''}>${esc(d.label || 'Input ' + d.deviceId.slice(0, 6))}</option>`).join(''); $('#tcIn').onchange = e => tcSet({ input: e.target.value }); });
+    const mscSet = () => { snapshot(); st.mscIn = { on: $('#mscOn').checked, dev: clamp(parseInt($('#mscDev').value, 10) || 0, 0, 127) }; changed(false); if (st.mscIn.on) Midi.enable({ sysex: true }); };
+    $('#mscOn').onchange = mscSet; $('#mscDev').onchange = mscSet;
+    $('#scriptsOn').onchange = e => { Engine.allowScripts(e.target.checked); render(); };
+    if (!$('#setDlg').open) $('#setDlg').showModal();
+  }
+  // live timecode readout in Settings and the footer
+  setInterval(() => {
+    const on = TC.listening, txt = TC.text(TC.now), run = TC.running;
+    const el = $('#tcNow'); if (el) { el.textContent = on ? txt + (run ? '' : ' (no signal)') : ''; el.classList.toggle('run', run); }
+    const fs = $('#tcStatus'); fs.hidden = !on || $('#app').hidden; fs.textContent = 'TC ' + txt; fs.classList.toggle('run', run);
+  }, 100);
+
+  /* ---------- phone remote (Settings) ---------- */
+  function remoteHtml() {
+    const on = Remote.on;
+    return `<div class="insp"><div class="h">PHONE REMOTE <span class="muted" style="font-weight:400;letter-spacing:0">(this computer)</span></div>
+      <div class="f"><span></span><div class="in"><label><input type="checkbox" id="remOn" ${on ? 'checked' : ''}> Let a phone control this computer</label>${on ? `<label><input type="checkbox" id="remCtl" ${Remote.control ? 'checked' : ''}> Its buttons work (off = watch only)</label>` : ''}</div></div>
+      ${on ? `<div class="f"><span>Room code</span><div class="in"><b class="roomcode">${esc(Remote.room)}</b><button id="remNew">New code</button><span class="muted" id="remState"></span></div></div>
+      <div class="f"><span>On the phone</span><div class="in remq"><div id="remQr"></div><div><a href="${esc(Remote.url())}" target="_blank" rel="noopener">${esc(Remote.url())}</a><p class="muted">Scan the code with the phone’s camera, or open the address and type the room code. ${/^(localhost|127\.)/.test(location.hostname) ? '<b>This copy runs on localhost, so a phone can’t open it: use the published site.</b> ' : ''}Messages go through a public relay on the internet: anyone with the room code can press GO, so make a new code after the show.</p></div></div></div>` : ''}
+    </div>`;
+  }
+  function wireRemote() {
+    $('#remOn').onchange = e => { Remote.setOn(e.target.checked); openSettings(); };
+    if (!Remote.on) return;
+    $('#remCtl').onchange = e => Remote.setControl(e.target.checked);
+    $('#remNew').onclick = () => { Remote.newRoom(); openSettings(); };
+    const stEl = () => { const el = $('#remState'); if (el) el.textContent = Remote.connected ? (Remote.phones ? `connected · ${Remote.phones} phone${Remote.phones > 1 ? 's' : ''}` : 'connected · no phone yet') : 'connecting to the relay…'; };
+    stEl(); Remote.onChange(stEl);
+    qr($('#remQr'), Remote.url());
+  }
+  /** A QR code of the remote's address. The drawing library loads from the internet only when needed. */
+  let qrLib = null;
+  function qr(el, text) {
+    if (!el) return;
+    qrLib = qrLib || new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js'; sc.onload = () => res(window.qrcode); sc.onerror = rej; document.head.appendChild(sc); });
+    qrLib.then(q => { const g = q(0, 'M'); g.addData(text); g.make(); el.innerHTML = g.createSvgTag({ cellSize: 4, margin: 2, scalable: true }); })
+      .catch(() => { qrLib = null; el.innerHTML = '<span class="muted">(QR code needs the internet)</span>'; });
   }
   $('#setBtn').onclick = openSettings;
   $('#homeSetBtn').onclick = openSettings;
@@ -981,7 +1044,7 @@ const UI = (() => {
         ${devs.filter(d => d.deviceId !== 'default').map(d => `<option value="${esc(d.deviceId)}" ${d.deviceId === p.deviceId ? 'selected' : ''}>${esc(d.label || 'Output ' + d.deviceId.slice(0, 6))}</option>`).join('')}
       </select></label>
       ${named ? '' : '<p><button id="unlockBtn">Show device names</button> Chrome hides the names until you allow the microphone once. Nothing is recorded.</p>'}
-      <p id="chInfo">${Sound.ready ? (Sound.channels >= 4 ? 'This output has 4 or more channels: mains and monitors both work.' : 'This output has only ' + Sound.channels + ' channel' + (Sound.channels === 1 ? '' : 's') + ': the monitors will be silent.') : 'Sound starts with the first GO or test tone.'}</p>
+      <p id="chInfo">${Sound.ready ? (Sound.channels >= 4 ? 'This output has ' + Sound.channels + ' channels: mains and monitors both work, and Custom outputs can use 1–' + Sound.channels + '.' : 'This output has only ' + Sound.channels + ' channel' + (Sound.channels === 1 ? '' : 's') + ': the monitors will be silent.') : 'Sound starts with the first GO or test tone.'}</p>
       <div class="insp">
         <div class="f"><span>Mains level</span><div class="in"><input type="range" min="-40" max="10" step="1" value="${p.mainsDB}" data-m="mains"><span class="val">${p.mainsDB} dB</span><button data-tone="mains">Test tone</button></div></div>
         <div class="f"><span>Monitors level</span><div class="in"><input type="range" min="-40" max="10" step="1" value="${p.monsDB}" data-m="mons"><span class="val">${p.monsDB} dB</span><button data-tone="mons">Test tone</button></div></div>
@@ -997,7 +1060,7 @@ const UI = (() => {
     };
     const ub = $('#unlockBtn'); if (ub) ub.onclick = async () => { await Sound.unlockNames(); renderSoundDlg(); };
     $$('#soundBody [data-m]').forEach(r => r.oninput = () => { Sound.setMaster(r.dataset.m, +r.value); r.nextElementSibling.textContent = r.value + ' dB'; });
-    $$('#soundBody [data-tone]').forEach(b => b.onclick = async () => { await Sound.tone(b.dataset.tone); renderStatus(); $('#chInfo').textContent = Sound.channels >= 4 ? 'This output has 4 or more channels: mains and monitors both work.' : 'This output has only ' + Sound.channels + ' channel' + (Sound.channels === 1 ? '' : 's') + ': the monitors will be silent.'; });
+    $$('#soundBody [data-tone]').forEach(b => b.onclick = async () => { await Sound.tone(b.dataset.tone); renderStatus(); $('#chInfo').textContent = Sound.channels >= 4 ? 'This output has ' + Sound.channels + ' channels: mains and monitors both work, and Custom outputs can use 1–' + Sound.channels + '.' : 'This output has only ' + Sound.channels + ' channel' + (Sound.channels === 1 ? '' : 's') + ': the monitors will be silent.'; });
   }
 
   /* ---------- MIDI settings ---------- */
@@ -1051,7 +1114,7 @@ const UI = (() => {
     get show() { return show; }, get sel() { return sel; }, get mode() { return mode; }, setMode, addEmpty,
     onMode: f => modeListeners.add(f),
     changed, snapshot, render, openShow, home, saveNow, confirmBox, isMissing, checkMissing, openMidi,
-    chooseFile(id) { pendingFileFor = id; const c = Model.find(show, id); pickFiles(c.kind === 'sound' ? 'audio/*,video/*' : 'video/*,image/*'); },
+    chooseFile(id) { pendingFileFor = id; const c = Model.find(show, id); pickFiles(c.kind === 'sound' ? 'audio/*,video/*' : c.kind === 'midifile' ? '.mid,.midi,audio/midi' : 'video/*,image/*'); },
     deleteCue, duplicate, nudge, outOfGroup, deleteSelected, groupSelected, openRenumber, toggleGroup,
     get selSet() { return selSet; }, copySel, pasteClip
   };
@@ -1073,6 +1136,12 @@ const Inspector = (() => {
     if (fmt === 'pan') return Math.abs(v) < 0.01 ? 'Centre' : Math.round(Math.abs(v) * 100) + '% ' + (v < 0 ? 'left' : 'right');
     if (fmt === 'rate') return Math.round(v * 100) + '%';
     if (fmt === 'duck') return v >= 0 ? 'Off' : Math.round(v) + ' dB';
+    if (fmt === 'dbs') return (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(1).replace(/\.0$/, '') + ' dB';
+    if (fmt === 'hz') return v >= 1000 ? (v / 1000).toFixed(1).replace(/\.0$/, '') + ' kHz' : Math.round(v) + ' Hz';
+    if (fmt === 'num1') return (+v).toFixed(1);
+    if (fmt === 'deg') return Math.round(v) + '°';
+    if (fmt === 'wet') return v <= 0 ? 'Off' : Math.round(v) + '%';
+    if (fmt === 'secs') return v + ' s';
     if (fmt === 'off') return Math.abs(v) < 0.005 ? '0' : (v > 0 ? '+' : '−') + Math.round(Math.abs(v) * 100) + '%'; if (fmt === 'db') return v <= SILENCE_DB ? '−∞ dB' : (v > 0 ? '+' : '') + Math.round(v) + ' dB'; if (fmt === 'pct') return Math.round(v * 100) + '%'; return v; }
 
   /* Sections that fold away; which ones are open is remembered in this browser. */
@@ -1081,13 +1150,42 @@ const Inspector = (() => {
      sections register themselves as tabs while the settings are built. */
   let extra = [], activeTab = 'main';
   const more = (id, title, inner) => { extra.push({ id, label: title, html: inner }); return ''; };
-  const KIND_TAB = { sound: 'Audio', video: 'Picture', group: 'Group', fade: 'Fade', wait: 'Wait', mic: 'Mic', midi: 'MIDI', start: 'Target', stop: 'Target', pause: 'Target', devamp: 'Target', goto: 'Target', arm: 'Target' };
+  const KIND_TAB = { midifile: 'MIDI file', script: 'Script', sound: 'Audio', video: 'Picture', group: 'Group', fade: 'Fade', wait: 'Wait', mic: 'Mic', midi: 'MIDI', start: 'Target', stop: 'Target', pause: 'Target', devamp: 'Target', goto: 'Target', arm: 'Target' };
   const pct = (c, k, min, max, step) => rng(c, k, min, max, step, 'pct');
 
   function fileRow(c, which) {
-    const o = which === 'sound' ? c.sound : c.visual;
+    const o = which === 'sound' ? c.sound : which === 'midifile' ? c.midifile : c.visual;
     const miss = UI.isMissing(c);
     return f('File', `<div class="file" style="flex:1"><b class="${miss ? 'miss' : ''}" title="${esc(o.fileName)}">${o.fileName ? esc(o.fileName) + (miss ? ' (missing)' : '') : 'None'}</b><button data-act="file">${o.file ? 'Replace…' : 'Choose…'}</button></div>`);
+  }
+
+  const ROUTES = [['both', 'Mains and monitors'], ['mains', 'Mains only'], ['mons', 'Monitors only'], ['custom', 'Custom outputs…']];
+  /** How many outputs the grid shows: the device's, and at least 8 so a show can be set up away from the desk. */
+  const gridRows = () => clamp(Math.max(Sound.channels || 2, 8), 2, 16);
+  /** The output grid: a level from the file's left and right to each output (blank = not sent). */
+  function outGrid(c, key) {
+    const m = get(c, key + '.matrix') || [], n = gridRows(), dev = Sound.ready ? Sound.channels : null;
+    let g = `<table class="ogrid"><tr><th>Output</th><th>from L</th><th>from R</th></tr>`;
+    for (let o = 0; o < n; o++) {
+      const off = dev != null && o >= dev;
+      g += `<tr class="${off ? 'off' : ''}"><td>${o + 1}${off ? ' <small>not on this device</small>' : ''}</td>` + [0, 1].map(i => `<td><input type="number" data-k="${key}.matrix.${o}.${i}" data-t="nnum" step="1" min="-60" max="10" value="${m[o]?.[i] ?? ''}" placeholder="—"></td>`).join('') + '</tr>';
+    }
+    return f('Outputs', g + `</table><span class="muted">dB, blank = not sent. ${dev ? 'This device has ' + dev + ' outputs.' : 'Sound starts with the first GO.'}</span>`, 'wide');
+  }
+  /** EQ and reverb, for Sound and Mic cues. */
+  function effects(c, key) {
+    const e = get(c, key + '.eq'), v = get(c, key + '.verb');
+    let m = '<div class="h">EQ</div>';
+    m += f('', chk(c, key + '.eq.on', 'EQ on') + '<button data-act="eqflat">Flat</button>');
+    m += f('Low (120 Hz)', rng(c, key + '.eq.low', -18, 18, 0.5, 'dbs'));
+    m += f('Mid', rng(c, key + '.eq.mid', -18, 18, 0.5, 'dbs'));
+    m += f('Mid at', rng(c, key + '.eq.midF', 100, 8000, 10, 'hz'));
+    m += f('High (8 kHz)', rng(c, key + '.eq.high', -18, 18, 0.5, 'dbs'));
+    m += '<div class="h">REVERB</div>';
+    m += f('Amount', rng(c, key + '.verb.mix', 0, 100, 1, 'wet'));
+    m += f('Room size', rng(c, key + '.verb.size', 0.5, 8, 0.5, 'secs'));
+    m += '<p class="muted">Changes are heard straight away while the cue plays. A Fade cue can fade the EQ.</p>';
+    return more('fx', 'EQ & Reverb' + ((e.on !== false && (e.low || e.mid || e.high)) || v.mix ? ' •' : ''), m);
   }
 
   function html(c) {
@@ -1110,13 +1208,18 @@ const Inspector = (() => {
       if (c.sound.duration) h += f('Length', `<span class="muted">${clock(c.sound.duration)}</span>`);
       if (c.sound.file && c.sound.duration) h += `<div class="wave" data-wave title="Drag the handles: S start, E end, and the amber loop"><canvas></canvas><div class="wl"><span><b class="ws">S</b> start <b class="we">E</b> end <b class="wlp">⟲</b> loop</span><span>${Model.hasLoop(c.sound) ? '<button data-act="noloop">Remove loop</button>' : '<button data-act="addloop">Add a loop (vamp)</button>'}</span></div></div>`;
       h += f('Level', rng(c, 'sound.db', -60, 10, 1, 'db'));
-      h += f('Speakers', sel(c, 'sound.route', [['both', 'Mains and monitors'], ['mains', 'Mains only'], ['mons', 'Monitors only']]));
+      h += f('Speakers', sel(c, 'sound.route', ROUTES));
+      if (c.sound.route === 'custom') h += outGrid(c, 'sound');
       h += f('Fade in', num(c, 'sound.fadeIn', { min: 0, unit: 's' })) + f('Fade out', num(c, 'sound.fadeOut', { min: 0, unit: 's', ph: '0' }) + '<span class="muted">when stopped</span>');
       h += f('Start at', num(c, 'sound.start', { min: 0, unit: 's' })) + f('End at', num(c, 'sound.end', { min: 0, unit: 's', nullable: true, ph: 'end' }));
       h += f('Plays', num(c, 'sound.plays', { min: 0, step: 1 }) + '<span class="muted">0 = loop forever</span>');
       if (Model.hasLoop(c.sound)) {
         h += f('Loop from', num(c, 'sound.loopStart', { min: 0, unit: 's', step: 0.01, nullable: true, ph: 'start' })) + f('Loop to', num(c, 'sound.loopEnd', { min: 0, unit: 's', step: 0.01, nullable: true }));
         h += f('Loops', num(c, 'sound.loopCount', { min: 0, step: 1 }) + '<span class="muted">0 = until a Devamp cue</span>');
+        (c.sound.moreLoops || []).forEach((x, i) => {
+          h += f('Loop ' + (i + 2), num(c, `sound.moreLoops.${i}.start`, { min: 0, unit: 'to', step: 0.01 }) + num(c, `sound.moreLoops.${i}.end`, { min: 0, unit: 's ×', step: 0.01 }) + num(c, `sound.moreLoops.${i}.count`, { min: 0, step: 1 }) + `<button data-act="delloop" data-i="${i}" title="Remove this loop">✕</button>`);
+        });
+        h += f('', '<button data-act="moreloop">Add another loop</button><span class="muted">each Devamp leaves the loop it’s in and goes on to the next</span>');
       }
       let m = f('Left / right', rng(c, 'sound.pan', -1, 1, 0.05, 'pan') + (c.sound.pan ? '<button data-act="centre">Centre</button>' : ''));
       m += f('Speed', rng(c, 'sound.rate', 0.5, 2, 0.05, 'rate'));
@@ -1125,7 +1228,8 @@ const Inspector = (() => {
       m += f('Duck others', rng(c, 'sound.duck', -40, 0, 1, 'duck'));
       m += f('Duck over', num(c, 'sound.duckTime', { min: 0, unit: 's' }) + '<span class="muted">down and back up</span>');
       m += f('Fade out at end', num(c, 'sound.endFade', { min: 0, unit: 's' }) + '<span class="muted">0 = none; on the last play</span>');
-      h += more('sound', 'Time & Effects', m);
+      h += more('sound', 'Playback', m);
+      effects(c, 'sound');
     }
     if (c.kind === 'video') h += visual(c, show);
     if (c.kind === 'fade') {
@@ -1137,6 +1241,18 @@ const Inspector = (() => {
       if (!c.fade.stop) {
         h += f('', chk(c, 'fade.changeSound', 'Fade the sound to'));
         if (c.fade.changeSound) h += f('Level', rng(c, 'fade.db', -60, 10, 1, 'db'));
+        const tg = c.fade.target && Model.find(show, c.fade.target), tgs = tg && (tg.sound || tg.mic);
+        if (tgs) {
+          h += f('', chk(c, 'fade.changeEq', 'Fade the EQ to'));
+          if (c.fade.changeEq) h += f('Low', rng(c, 'fade.eq.low', -18, 18, 0.5, 'dbs')) + f('Mid', rng(c, 'fade.eq.mid', -18, 18, 0.5, 'dbs')) + f('High', rng(c, 'fade.eq.high', -18, 18, 0.5, 'dbs'));
+          h += f('', chk(c, 'fade.changeLevels', 'Fade output channels to') + (tgs.route === 'custom' ? '' : '<span class="muted">the target needs Custom outputs</span>'));
+          if (c.fade.changeLevels && tgs.route === 'custom') {
+            const tm = tgs.matrix || [];
+            let g = `<table class="ogrid"><tr><th>Output</th><th>from L</th><th>from R</th></tr>`;
+            for (let o = 0; o < gridRows(); o++) g += `<tr><td>${o + 1}</td>` + [0, 1].map(i => `<td><input type="number" data-k="fade.levels.${o}.${i}" data-t="nnum" step="1" min="-60" max="10" value="${c.fade.levels?.[o]?.[i] ?? ''}" placeholder="${tm[o]?.[i] ?? '—'}"></td>`).join('') + '</tr>';
+            h += f('Channels', g + '</table><span class="muted">dB; blank = leave as it is; −60 = off. Grey numbers are the target’s own.</span>', 'wide');
+          }
+        }
         h += f('', chk(c, 'fade.changePicture', 'Fade the picture to'));
         if (c.fade.changePicture) h += f('Opacity', rng(c, 'fade.opacity', 0, 1, 0.01, 'pct'));
         h += f('', chk(c, 'fade.changeView', 'Move / zoom the picture to'));
@@ -1173,21 +1289,63 @@ const Inspector = (() => {
       const m = c.midi, outs = Midi.outputs();
       h += '<div class="sec"></div>';
       h += f('Send to', Midi.ready ? sel(c, 'midi.port', [['', 'Default (' + (Midi.prefs.out || outs[0]?.name || 'none') + ')']].concat(outs.map(o => [o.name, o.name]))) : '<button data-act="midiAllow">Allow MIDI</button>');
-      h += f('Message', sel(c, 'midi.type', [['pc', 'Program change (scene recall)'], ['cc', 'Controller (CC)'], ['note', 'Note on'], ['noteoff', 'Note off']]));
+      h += f('Message', sel(c, 'midi.type', [['pc', 'Program change (scene recall)'], ['cc', 'Controller (CC)'], ['note', 'Note on'], ['noteoff', 'Note off'], ['msc', 'MIDI Show Control (MSC)']]));
+      if (m.type === 'msc') {
+        h += f('Command', sel(c, 'midi.mscCmd', Object.entries(Midi.MSC_CMDS).map(([k, l]) => [k, l]), 'int'));
+        if ([1, 2, 3, 5].includes(+m.mscCmd)) h += f('Cue number', txt(c, 'midi.mscQ', 'blank = the desk’s next cue')) + f('Cue list', txt(c, 'midi.mscList', 'optional'));
+        if (+m.mscCmd === 7) h += f('Macro', txt(c, 'midi.mscQ', '0–127'));
+        h += f('Kind of device', sel(c, 'midi.mscFmt', Object.entries(Midi.MSC_FMTS).map(([k, l]) => [k, l]), 'int'));
+        h += f('Device ID', num(c, 'midi.mscDev', { min: 0, max: 127, step: 1 }) + '<span class="muted">127 = every device</span>');
+        h += '<p class="muted" style="margin-top:6px">MSC tells a lighting desk (or other gear) to GO a cue by number. Chrome asks once to allow “system exclusive” MIDI. Set the desk to listen for MSC on the same device ID.</p>';
+        h += f('', '<button data-act="midiSettings">MIDI settings…</button>');
+      }
+    }
+    if (c.kind === 'midi' && c.midi.type !== 'msc') {
+      const m = c.midi;
       h += f('Channel', num(c, 'midi.channel', { min: 1, max: 16, step: 1 }));
       h += f({ pc: 'Program', cc: 'Controller', note: 'Note', noteoff: 'Note' }[m.type], num(c, 'midi.a', { min: 0, max: 127, step: 1 }) + (m.type === 'pc' ? '<span class="muted">0–127 (some desks count from 1)</span>' : ''));
       if (m.type === 'cc' || m.type === 'note') h += f(m.type === 'cc' ? 'Value' : 'Velocity', num(c, 'midi.b', { min: 0, max: 127, step: 1 }));
       h += f('', '<button data-act="midiSettings">MIDI settings…</button>');
+    }
+    if (c.kind === 'midifile') {
+      const outs = Midi.outputs();
+      h += '<div class="sec"></div>' + fileRow(c, 'midifile');
+      if (c.midifile.duration != null) h += f('Length', `<span class="muted">${clock(c.midifile.duration)}</span>`);
+      h += f('Send to', Midi.ready ? sel(c, 'midifile.port', [['', 'Default (' + (Midi.prefs.out || outs[0]?.name || 'none') + ')']].concat(outs.map(o => [o.name, o.name]))) : '<button data-act="midiAllow">Allow MIDI</button>');
+      h += f('Speed', rng(c, 'midifile.rate', 0.5, 2, 0.05, 'rate'));
+      h += '<p class="muted" style="margin-top:8px">Plays a Standard MIDI File (.mid) out to a MIDI device: a keyboard, a sound module, or a desk that takes MIDI. Stopping it turns all notes off.</p>';
+    }
+    if (c.kind === 'script') {
+      h += '<div class="sec"></div>';
+      if (!Engine.scriptsOn) h += `<p class="warn">Script cues are off for this show on this computer. <button data-act="scriptsOn">Turn them on</button></p>`;
+      h += f('Script', `<textarea class="code" data-k="script.code" data-t="str" spellcheck="false">${esc(c.script.code)}</textarea>`, 'wide');
+      h += f('', '<button data-act="scriptTest">▶ Run it now</button>');
+      h += `<details class="api"><summary>What a script can do</summary><pre>sa.go()                 press GO
+sa.start(5)             start cue 5 (without moving the standby)
+sa.stop(5)  sa.stop(5, 3)   stop cue 5 (over 3 seconds)
+sa.pause(5)  sa.resume(5)
+sa.standby(12)          move the standby to cue 12
+sa.fadeAll()  sa.panic()
+await sa.wait(2)        wait 2 seconds
+sa.midi('pc', 1, 4)     MIDI: type, channel, number, value
+sa.msc({ cmd: 1, q: '12' })   MSC GO cue 12
+sa.say('Hello')         show a message
+sa.playing()            numbers of the cues playing
+sa.cue(5)               cue 5's settings
+sa.timecode             the incoming timecode
+fetch(url)              talk to a web address</pre>Scripts are JavaScript. The cue counts as done when the script finishes.</details>`;
     }
     if (c.kind === 'mic') {
       const m = c.mic;
       h += '<div class="sec"></div>';
       h += f('Input', `<select data-k="mic.device" data-t="str"><option value="">Computer’s default input</option>${micList.map(d => `<option value="${esc(d.deviceId)}" ${d.deviceId === m.device ? 'selected' : ''}>${esc(d.label || 'Input ' + d.deviceId.slice(0, 6))}</option>`).join('')}</select>${micList.some(d => d.label) ? '' : '<button data-act="micNames">Show names</button>'}`);
       h += f('Level', rng(c, 'mic.db', -60, 10, 1, 'db'));
-      h += f('Speakers', sel(c, 'mic.route', [['both', 'Mains and monitors'], ['mains', 'Mains only'], ['mons', 'Monitors only']]));
+      h += f('Speakers', sel(c, 'mic.route', ROUTES));
+      if (c.mic.route === 'custom') h += outGrid(c, 'mic');
       h += f('Left / right', rng(c, 'mic.pan', -1, 1, 0.05, 'pan'));
       h += f('Fade in', num(c, 'mic.fadeIn', { min: 0, unit: 's' })) + f('Fade out', num(c, 'mic.fadeOut', { min: 0, unit: 's' }) + '<span class="muted">when stopped</span>');
       h += `<p class="muted" style="margin-top:8px">Live sound from a microphone or line input, through the speakers until stopped. Watch for feedback. Chrome asks once to use the microphone.</p>`;
+      effects(c, 'mic');
     }
 
     const tabs = [{ id: 'basics', label: 'Basics', html: basics }];
@@ -1236,9 +1394,10 @@ const Inspector = (() => {
     let m = f('Hotkey', `<input data-hotkey value="${esc(c.hotkey ? Triggers.keyName(c.hotkey) : '')}" placeholder="click, then press a key" readonly style="width:150px">${c.hotkey ? '<button data-act="nokey">Clear</button>' : ''}`);
     m += f('MIDI', `<b style="font-weight:500">${learning === c.id ? 'Waiting for MIDI…' : esc(Midi.describe(c.midiIn))}</b><button data-act="learn">${learning === c.id ? 'Cancel' : 'Learn'}</button>${c.midiIn ? '<button data-act="nomidi">Clear</button>' : ''}`);
     m += f('Time of day', `<input type="time" step="1" data-k="clockAt" data-t="str" value="${esc(c.clockAt || '')}">${c.clockAt ? '<button data-act="noclock">Clear</button>' : ''}`);
+    m += f('Timecode', `<input data-k="tcAt" data-t="str" value="${esc(c.tcAt || '')}" placeholder="hh:mm:ss:ff" style="width:120px">${c.tcAt ? '<button data-act="notc">Clear</button>' : ''}<span class="muted">${UI.show.settings.timecode?.source && UI.show.settings.timecode.source !== 'off' ? 'when incoming timecode passes this' : 'turn on timecode in Settings'}</span>`);
     m += f('If already playing', sel(c, 'second', [['nothing', 'Do nothing'], ['stop', 'Stop it'], ['restart', 'Start it again']]));
     m += '<p class="muted">These start the cue without moving the standby, in Show or Edit mode.</p>';
-    return more('trig', 'Triggers' + (c.hotkey || c.midiIn || c.clockAt ? ' •' : ''), m);
+    return more('trig', 'Triggers' + (c.hotkey || c.midiIn || c.clockAt || c.tcAt ? ' •' : ''), m);
   }
   let camList = [];
   const loadCams = () => navigator.mediaDevices?.enumerateDevices().then(l => { const was = JSON.stringify(camList.map(d => d.deviceId + d.label)); camList = l.filter(d => d.kind === 'videoinput'); if (JSON.stringify(camList.map(d => d.deviceId + d.label)) !== was) UI.render(); }).catch(() => { });
@@ -1273,6 +1432,8 @@ const Inspector = (() => {
       h += f('Colour', col(c, 'visual.textColor'));
       h += f('Line up', sel(c, 'visual.align', [['left', 'Left'], ['center', 'Centre'], ['right', 'Right']]));
       h += f('Background', `<label><input type="checkbox" data-act="bg" ${v.bg ? 'checked' : ''}> Fill behind</label>${v.bg ? col(c, 'visual.bg') : ''}`);
+      h += f('Moves', sel(c, 'visual.textMotion', [['none', 'Stays still'], ['roll', 'Rolls up (credits)'], ['crawl', 'Crawls across (ticker)'], ['type', 'Types itself out']]));
+      if (v.textMotion && v.textMotion !== 'none') h += f('One pass takes', num(c, 'visual.textTime', { min: 0.5, unit: 's', step: 0.5 }) + chk(c, 'visual.textLoop', 'Repeat'));
     }
     if (v.content === 'colour') h += f('Colour', col(c, 'visual.colour'));
     if (v.content === 'camera') {
@@ -1305,8 +1466,17 @@ const Inspector = (() => {
       let k = f('Brightness', pct(c, 'visual.bright', 0, 2, 0.01)) + f('Contrast', pct(c, 'visual.contrast', 0, 2, 0.01)) + f('Colour', pct(c, 'visual.sat', 0, 2, 0.01));
       k += f('Tint', `<label><input type="checkbox" data-act="tint" ${v.tint ? 'checked' : ''}> Tint</label>${v.tint ? col(c, 'visual.tint') : ''}`);
       if (v.tint) k += f('Tint amount', pct(c, 'visual.tintAmt', 0, 1, 0.01));
-      k += f('', '<button data-act="resetlook">Reset colour</button>');
-      h += more('look', 'Colour', k);
+      k += f('Blur', rng(c, 'visual.blur', 0, 5, 0.1, 'num1'));
+      k += f('Hue shift', rng(c, 'visual.hue', -180, 180, 1, 'deg'));
+      k += f('Sepia', pct(c, 'visual.sepia', 0, 1, 0.01)) + f('Invert', pct(c, 'visual.invert', 0, 1, 0.01));
+      k += f('Vignette', pct(c, 'visual.vignette', 0, 1, 0.01));
+      k += f('', '<button data-act="resetlook">Reset colour and effects</button>');
+      h += more('look', 'Colour & Effects', k);
+      let sh = f('Shape', sel(c, 'visual.shape', [['none', 'Whole picture'], ['rounded', 'Rounded corners'], ['circle', 'Circle'], ['oval', 'Oval']]));
+      sh += f('Trim top', pct(c, 'visual.crop.t', 0, 0.5, 0.005)) + f('Trim bottom', pct(c, 'visual.crop.b', 0, 0.5, 0.005));
+      sh += f('Trim left', pct(c, 'visual.crop.l', 0, 0.5, 0.005)) + f('Trim right', pct(c, 'visual.crop.r', 0, 0.5, 0.005));
+      sh += '<p class="muted">Trims cut the picture’s edges off (to hide a black bar or a logo); Circle and Oval ignore the trims.</p>';
+      h += more('shape', 'Shape & Crop', sh);
     }
     h += '<div class="sec"></div>';
     h += f('Replaces', chk(c, 'visual.replace', 'Fade out what else is on this box') + '<span class="muted">over the fade in</span>');
@@ -1317,7 +1487,7 @@ const Inspector = (() => {
   }
 
   // Changing one of these redraws the inspector (other fields appear or go)
-  const RESHAPE = ['mode', 'midi.type', 'fade.changeView', 'armed', 'visual.drift.time', 'after', 'visual.content', 'visual.playSound', 'fade.stop', 'fade.changeSound', 'fade.changePicture', 'visual.spot.moveTime'];
+  const RESHAPE = ['midi.mscCmd', 'tcAt', 'visual.textMotion', 'sound.route', 'mic.route', 'fade.changeLevels', 'fade.changeEq', 'fade.target', 'mode', 'midi.type', 'fade.changeView', 'armed', 'visual.drift.time', 'after', 'visual.content', 'visual.playSound', 'fade.stop', 'fade.changeSound', 'fade.changePicture', 'visual.spot.moveTime'];
 
   /* ---------- the waveform ---------- */
   const peaksCache = new Map();   // media id -> Float32Array of peaks
@@ -1347,7 +1517,8 @@ const Inspector = (() => {
     const tx = t => t / dur * W(), xt = x => clamp(x / W() * dur, 0, dur);
     const handles = () => {
       const l = [['start', s.start || 0, '#5FCF80'], ['end', s.end ?? dur, '#FF6B6B']];
-      if (Model.hasLoop(s)) l.push(['loopStart', s.loopStart ?? s.start ?? 0, '#FFB020'], ['loopEnd', s.loopEnd, '#FFB020']);
+      if (s.loopEnd != null) l.push(['loopStart', s.loopStart ?? s.start ?? 0, '#FFB020'], ['loopEnd', s.loopEnd, '#FFB020']);
+      (s.moreLoops || []).forEach((x, i) => l.push(['ml' + i + 's', x.start, '#E9A0FF'], ['ml' + i + 'e', x.end, '#E9A0FF']));
       return l;
     };
     function draw(pos) {
@@ -1355,7 +1526,8 @@ const Inspector = (() => {
       cv.width = w * dpr; cv.height = H * dpr; cv.style.height = H + 'px';
       const g = cv.getContext('2d'); g.scale(dpr, dpr);
       g.fillStyle = '#16171A'; g.fillRect(0, 0, w, H);
-      if (Model.hasLoop(s)) { g.fillStyle = 'rgba(255,176,32,.16)'; g.fillRect(tx(s.loopStart ?? s.start ?? 0), 0, tx(s.loopEnd) - tx(s.loopStart ?? s.start ?? 0), H); }
+      if (s.loopEnd != null) { g.fillStyle = 'rgba(255,176,32,.16)'; g.fillRect(tx(s.loopStart ?? s.start ?? 0), 0, tx(s.loopEnd) - tx(s.loopStart ?? s.start ?? 0), H); }
+      for (const x of s.moreLoops || []) { g.fillStyle = 'rgba(233,160,255,.14)'; g.fillRect(tx(x.start), 0, tx(x.end) - tx(x.start), H); }
       if (peaks) {
         const a = tx(s.start || 0), b = tx(s.end ?? dur);
         for (let x = 0; x < w; x++) {
@@ -1367,8 +1539,8 @@ const Inspector = (() => {
       for (const [k, t, col] of handles()) {
         const x = Math.round(tx(t)) + 0.5;
         g.strokeStyle = col; g.lineWidth = 2; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke();
-        g.fillStyle = col; const lab = { start: 'S', end: 'E', loopStart: '⟲', loopEnd: '⟳' }[k];
-        const bx = k === 'end' || k === 'loopEnd' ? x - 14 : x; g.fillRect(bx, 0, 14, 14);
+        g.fillStyle = col; const lab = { start: 'S', end: 'E', loopStart: '⟲', loopEnd: '⟳' }[k] || (k.endsWith('s') ? '⟲' : '⟳');
+        const bx = k === 'end' || k === 'loopEnd' || /^ml\d+e$/.test(k) ? x - 14 : x; g.fillRect(bx, 0, 14, 14);
         g.fillStyle = '#1C1D20'; g.font = 'bold 10px system-ui'; g.fillText(lab, bx + 3.5, 10.5);
       }
       if (pos != null && pos >= 0) { g.fillStyle = '#fff'; g.fillRect(Math.round(tx(pos)), 0, 1, H); }
@@ -1389,6 +1561,13 @@ const Inspector = (() => {
       if (k === 'end') v = clamp(v, (Model.hasLoop(s) ? le : st) + gap, dur);
       if (k === 'loopStart') v = clamp(v, st, le - gap);
       if (k === 'loopEnd') v = clamp(v, ls + gap, en);
+      const ml = /^ml(\d+)([se])$/.exec(k);
+      if (ml) {
+        const x = s.moreLoops[+ml[1]], w = ml[2] === 's' ? 'start' : 'end';
+        v = Math.round((w === 'start' ? clamp(v, st, x.end - gap) : clamp(v, x.start + gap, en)) * 100) / 100;
+        x[w] = v; const inp = root.querySelector(`[data-k="sound.moreLoops.${ml[1]}.${w}"]`); if (inp) inp.value = v;
+        return;
+      }
       v = Math.round(v * 100) / 100;
       s[k] = k === 'end' && v >= dur - 0.01 ? null : v;
       const inp = root.querySelector(`[data-k="sound.${k}"]`); if (inp) inp.value = s[k] ?? '';
@@ -1441,7 +1620,16 @@ const Inspector = (() => {
       if (k === 'mic.device') c.mic.deviceName = v ? el.selectedOptions[0].textContent : '';
       if (k === 'midi.channel') v = clamp(Math.round(v) || 1, 1, 16);
       if (k === 'midi.a' || k === 'midi.b') v = clamp(Math.round(v) || 0, 0, 127);
-      if (k.endsWith('plays') || k === 'sound.loopCount') v = Math.max(0, Math.round(v));
+      if (k.endsWith('plays') || k === 'sound.loopCount' || /moreLoops\.\d+\.count$/.test(k)) v = Math.max(0, Math.round(v));
+      if (/\.matrix\./.test(k) || /^fade\.levels\./.test(k)) {
+        const base = k.split('.').slice(0, 2).join('.');
+        if (!Array.isArray(get(c, base))) set(c, base, base.endsWith('matrix') ? Model.defaultMatrix() : []);
+        const arr = get(c, base), o = +k.split('.')[2];
+        while (arr.length <= o) arr.push([null, null]);
+        if (!Array.isArray(arr[o])) arr[o] = [null, null];
+        if (v != null) v = clamp(v, -60, 10);
+      }
+      if ((k === 'sound.route' || k === 'mic.route') && v === 'custom') { const o = c.sound || c.mic; if (!o.matrix) o.matrix = Model.defaultMatrix(); }
       set(c, k, v);
       if (el.dataset.fmt) el.nextElementSibling.textContent = fmtVal(v, el.dataset.fmt);
       liveApply(c, k);
@@ -1489,9 +1677,19 @@ const Inspector = (() => {
       if (a === 'out') return UI.outOfGroup(c.id);
       if (a === 'nocolor') { UI.snapshot(); c.color = null; return UI.changed(true); }
       if (a === 'addloop') { UI.snapshot(); const s = c.sound, a0 = s.start || 0, b0 = s.end ?? s.duration; Object.assign(s, { loopStart: +(a0 + (b0 - a0) / 3).toFixed(2), loopEnd: +(a0 + (b0 - a0) * 2 / 3).toFixed(2), loopCount: 0 }); return UI.changed(true); }
-      if (a === 'noloop') { UI.snapshot(); Object.assign(c.sound, { loopStart: null, loopEnd: null }); return UI.changed(true); }
+      if (a === 'noloop') { UI.snapshot(); Object.assign(c.sound, { loopStart: null, loopEnd: null, moreLoops: [] }); return UI.changed(true); }
       if (a === 'nokey') { UI.snapshot(); c.hotkey = ''; return UI.changed(true); }
+      if (a === 'moreloop') {
+        UI.snapshot(); const s = c.sound, ls = Model.loops(s), last = ls[ls.length - 1], en = s.end ?? s.duration ?? (last.end + 4);
+        const st = Math.min(last.end + 0.5, en - 0.2), ed = Math.min(st + Math.max(0.5, (en - st) / 2), en);
+        (s.moreLoops = s.moreLoops || []).push({ start: +st.toFixed(2), end: +ed.toFixed(2), count: 0 }); return UI.changed(true);
+      }
+      if (a === 'delloop') { UI.snapshot(); c.sound.moreLoops.splice(+b.dataset.i, 1); return UI.changed(true); }
+      if (a === 'eqflat') { UI.snapshot(); const o = c.sound || c.mic; Object.assign(o.eq, { low: 0, mid: 0, high: 0, midF: 1000 }); liveApply(c, (c.sound ? 'sound' : 'mic') + '.eq.low'); return UI.changed(true); }
       if (a === 'noclock') { UI.snapshot(); c.clockAt = ''; return UI.changed(true); }
+      if (a === 'notc') { UI.snapshot(); c.tcAt = ''; return UI.changed(true); }
+      if (a === 'scriptsOn') { Engine.allowScripts(true); return UI.render(); }
+      if (a === 'scriptTest') return Engine.playOnly(c.id);
       if (a === 'nomidi') { UI.snapshot(); c.midiIn = null; return UI.changed(true); }
       if (a === 'learn') {
         if (learning === c.id) { learning = null; Midi.cancelLearn(); return UI.render(); }
@@ -1505,7 +1703,7 @@ const Inspector = (() => {
       if (a === 'camNames') return navigator.mediaDevices.getUserMedia({ video: true }).then(st => { st.getTracks().forEach(t => t.stop()); loadCams(); }).catch(() => toast('Chrome didn’t allow the camera.'));
       if (a === 'centre') { UI.snapshot(); c.sound.pan = 0; liveApply(c, 'sound.pan'); return UI.changed(true); }
       if (a === 'resetview') { UI.snapshot(); Object.assign(c.visual, { zoom: 1, x: 0, y: 0, rotate: 0, flipH: false, flipV: false }); liveApply(c, 'visual.zoom'); return UI.changed(true); }
-      if (a === 'resetlook') { UI.snapshot(); Object.assign(c.visual, { bright: 1, contrast: 1, sat: 1, tint: null }); return UI.changed(true); }
+      if (a === 'resetlook') { UI.snapshot(); Object.assign(c.visual, { bright: 1, contrast: 1, sat: 1, tint: null, blur: 0, hue: 0, sepia: 0, invert: 0, vignette: 0 }); return UI.changed(true); }
       if (a === 'tint') { UI.snapshot(); c.visual.tint = b.checked ? '#3060FF' : null; return UI.changed(true); }
       if (a === 'bg') { UI.snapshot(); c.visual.bg = b.checked ? '#000000' : null; return UI.changed(true); }
     });
@@ -1522,6 +1720,10 @@ const Inspector = (() => {
       if (k === 'mic.db' && r.snd) Sound.fadeTo(r.snd, c.mic.db, 0.05);
       if ((k === 'sound.rate' || k === 'sound.pitch') && r.snd) Sound.setRate(r.snd, c.sound.rate, c.sound.pitch);
       if (k === 'sound.shape' && r.snd) r.snd.shape = c.sound.shape;
+      const o = c.sound || c.mic;
+      if (o && r.snd && /^(sound|mic)\.eq\./.test(k)) Sound.setEq(r.snd, o.eq);
+      if (o && r.snd && /^(sound|mic)\.verb\./.test(k)) Sound.setVerb(r.snd, o.verb);
+      if (o && r.snd && /^(sound|mic)\.matrix\./.test(k)) Sound.setMatrix(r.snd, o.matrix);
       if (k === 'visual.rate' && r.vis) {   // keep the movie where it is, carry on at the new speed
         const old = r.vis.rate || 1, el = (now() - r.vis.mediaT0) * old;
         r.vis.mediaT0 = now() - el / (c.visual.rate || 1);

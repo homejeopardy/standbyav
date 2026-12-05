@@ -88,6 +88,9 @@ const Mapping = (() => {
       <div class="etools" style="border-top:1px solid var(--line);padding-top:10px"><label>Box <input id="sfName" value="${esc(sf.name)}" style="width:140px"></label>
         <label><input type="checkbox" id="sfGrid" ${Projection.gridOn(sf.id) ? 'checked' : ''}> Test grid on the projector</label>
         <label>Brightness <input type="range" id="sfBright" min="0" max="1" step="0.01" value="${sf.brightness}"><span class="val" id="sfBrightV">${Math.round(sf.brightness * 100)}%</span></label></div>
+      <div class="etools soft"><b>Soft edges</b>${[['l', 'Left'], ['r', 'Right'], ['t', 'Top'], ['b', 'Bottom']].map(([k, l]) => `<label>${l} <input type="number" data-blend="${k}" min="0" max="50" step="0.5" value="${+((sf.blend?.[k] || 0) * 100).toFixed(1)}" style="width:62px">%</label>`).join('')}
+        <label>Curve <input type="number" data-blend="curve" min="1" max="3.5" step="0.1" value="${sf.blend?.curve ?? 2.2}" style="width:62px"></label>
+        <span class="muted">Where two projectors overlap, set each one’s side to the width of the overlap so the join looks even. Raise the curve if the join looks dark, lower it if bright.</span></div>
       <div class="canvas" id="canvas" style="aspect-ratio:${ow}/${oh}" tabindex="0"><iframe src="projector.html?preview" title="Preview"></iframe><svg id="handles"></svg></div>
       <div class="etools"><button id="resetC">Fill the screen</button><button id="addMask">+ Mask</button><button id="delMask" ${selHandle?.t === 'm' ? '' : 'disabled'}>Delete mask</button>
         <span class="spacer"></span><button id="delSurf" class="danger">Delete box</button><button id="delOut" class="danger">Delete projector</button></div>
@@ -102,6 +105,15 @@ const Mapping = (() => {
     $('#openBtn').onclick = () => { if (Projection.isOpen(o.id)) Projection.close(o.id); else Projection.open(o); renderSide(); };
     $('#sfGrid').onchange = e => Projection.setGrid(sf.id, e.target.checked);
     $('#sfBright').onpointerdown = () => UI.snapshot();
+    ed.querySelectorAll('[data-blend]').forEach(inp => {
+      inp.onfocus = () => UI.snapshot();
+      inp.oninput = () => {
+        const k = inp.dataset.blend, v = parseFloat(inp.value); if (!isFinite(v)) return;
+        sf.blend = sf.blend || { l: 0, r: 0, t: 0, b: 0, curve: 2.2 };
+        sf.blend[k] = k === 'curve' ? clamp(v, 1, 3.5) : clamp(v, 0, 50) / 100;
+        UI.changed(false);
+      };
+    });
     $('#sfBright').oninput = e => { sf.brightness = +e.target.value; $('#sfBrightV').textContent = Math.round(sf.brightness * 100) + '%'; UI.changed(false); };
     $('#resetC').onclick = () => { UI.snapshot(); sf.corners = [[0, 0], [1, 0], [1, 1], [0, 1]]; UI.changed(false); drawHandles(); };
     $('#addMask').onclick = () => {

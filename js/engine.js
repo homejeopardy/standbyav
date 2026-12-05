@@ -14,6 +14,8 @@ const Model = {
     memo: { label: 'Memo', icon: '✎' },
     mic: { label: 'Mic', icon: '◎' },
     midi: { label: 'MIDI', icon: '⌁' },
+    midifile: { label: 'MIDI file', icon: '♫' },
+    script: { label: 'Script', icon: '{}' },
     start: { label: 'Start', icon: '▷' },
     stop: { label: 'Stop', icon: '◻' },
     pause: { label: 'Pause', icon: '❙❙' },
@@ -22,7 +24,7 @@ const Model = {
     arm: { label: 'Arm', icon: '◉' }
   },
   colors: { sound: '#6F9BC4', video: '#C2569C', group: '#7FA889', fade: '#5BB0B5', wait: '#8E8C86', memo: '#8E8C86',
-    mic: '#5F86C9', midi: '#D9A441', start: '#9B86C9', stop: '#9B86C9', pause: '#9B86C9', devamp: '#9B86C9', goto: '#9B86C9', arm: '#9B86C9' },
+    mic: '#5F86C9', midi: '#D9A441', midifile: '#D9A441', script: '#B0B07A', start: '#9B86C9', stop: '#9B86C9', pause: '#9B86C9', devamp: '#9B86C9', goto: '#9B86C9', arm: '#9B86C9' },
   /** Cues that act on another cue (QLab calls them transport cues). */
   control: ['start', 'stop', 'pause', 'devamp', 'goto', 'arm'],
 
@@ -37,7 +39,7 @@ const Model = {
   newSurface(n, outputId, first = true) {
     const k = first ? 0 : 0.25 + ((n % 3) - 1) * 0.08;
     const corners = first ? [[0, 0], [1, 0], [1, 1], [0, 1]] : [[k, k], [k + 0.35, k], [k + 0.35, k + 0.35], [k, k + 0.35]];
-    return { id: uid(), name: 'Box ' + n, output: outputId, corners, masks: [], brightness: 1 };
+    return { id: uid(), name: 'Box ' + n, output: outputId, corners, masks: [], brightness: 1, blend: { l: 0, r: 0, t: 0, b: 0, curve: 2.2 } };
   },
   /** "Projector 1 · Box 2", or just the box name when there's one projector with one box. */
   surfaceLabel(show, sf) {
@@ -46,17 +48,21 @@ const Model = {
   },
   newCue(kind, num) {
     const c = { id: uid(), kind, num: num || '', name: '', delay: 0, after: 'go', autoTime: 0, notes: '', color: null, flag: false,
-      armed: true, hotkey: '', midiIn: null, clockAt: '', second: 'nothing' };
+      armed: true, hotkey: '', midiIn: null, clockAt: '', tcAt: '', second: 'nothing' };
     if (kind === 'sound') c.sound = { file: null, fileName: '', duration: null, db: 0, fadeIn: 0, fadeOut: 0, start: 0, end: null, plays: 1, route: 'both',
       pan: 0, rate: 1, pitch: true, duck: 0, duckTime: 1, shape: 'even', endFade: 0,
-      loopStart: null, loopEnd: null, loopCount: 0 };
+      loopStart: null, loopEnd: null, loopCount: 0, moreLoops: [],
+      eq: { on: true, low: 0, mid: 0, midF: 1000, high: 0 }, verb: { mix: 0, size: 2 }, matrix: null };
     if (kind === 'video') c.visual = Model.newVisual('media');
     if (kind === 'group') { c.children = []; c.mode = 'all'; c.shuffle = false; c.loopList = false; c.xfade = 0; }
     if (kind === 'fade') c.fade = { target: null, changeSound: true, db: SILENCE_DB, changePicture: false, opacity: 0, duration: 3, stop: true,
-      shape: 'even', changeView: false, zoom: 1, x: 0, y: 0 };
+      shape: 'even', changeView: false, zoom: 1, x: 0, y: 0, changeLevels: false, levels: [], changeEq: false, eq: { low: 0, mid: 0, high: 0 } };
     if (Model.control.includes(kind)) c.ctl = { target: null, fade: null, arm: true };
-    if (kind === 'midi') c.midi = { port: '', type: 'pc', channel: 1, a: 0, b: 100 };
-    if (kind === 'mic') c.mic = { device: '', deviceName: '', db: 0, route: 'both', pan: 0, fadeIn: 0, fadeOut: 1 };
+    if (kind === 'midi') c.midi = { port: '', type: 'pc', channel: 1, a: 0, b: 100, mscDev: 127, mscFmt: 1, mscCmd: 1, mscQ: '', mscList: '' };
+    if (kind === 'midifile') c.midifile = { file: null, fileName: '', duration: null, port: '', rate: 1 };
+    if (kind === 'script') c.script = { code: '// Runs when this cue fires. For example:\n// sa.start(5); await sa.wait(2); sa.stop(5, 3);\n' };
+    if (kind === 'mic') c.mic = { device: '', deviceName: '', db: 0, route: 'both', pan: 0, fadeIn: 0, fadeOut: 1,
+      eq: { on: true, low: 0, mid: 0, midF: 1000, high: 0 }, verb: { mix: 0, size: 2 }, matrix: null };
     if (kind === 'wait') c.wait = { duration: 5 };
     return c;
   },
@@ -68,20 +74,31 @@ const Model = {
       opacity: 1, fadeIn: content === 'media' ? 0 : 1, fadeOut: 1, clearAfter: 0,
       zoom: 1, x: 0, y: 0, drift: { time: 0, zoom: null, x: null, y: null }, replace: false,
       rotate: 0, flipH: false, flipV: false, bright: 1, contrast: 1, sat: 1, tint: null, tintAmt: 0.4, rate: 1, endFade: 0,
-      camDevice: '', camName: '' };
+      camDevice: '', camName: '', blur: 0, invert: 0, sepia: 0, hue: 0, shape: 'none', vignette: 0, crop: { t: 0, r: 0, b: 0, l: 0 },
+      textMotion: 'none', textTime: 10, textLoop: false };
   },
+  /** Output grid for Custom outputs: L to 1 and R to 2, the rest off. */
+  defaultMatrix: () => Array.from({ length: 16 }, (_, o) => [o === 0 ? 0 : null, o === 1 ? 0 : null]),
   /** Every cue, depth first, with its parent. */
   *walk(list, parent = null) {
     for (const c of list) { yield [c, parent]; if (c.children) yield* Model.walk(c.children, c); }
   },
-  /** A vamp: a loop inside the sound, between its start and end. */
-  hasLoop: s => s.loopEnd != null && s.loopEnd > (s.loopStart ?? s.start ?? 0),
+  /** The loops (vamps) inside a sound, in order: [{ start, end, count }]; count 0 = until a Devamp.
+      The first is loopStart/loopEnd/loopCount; more are in moreLoops. */
+  loops(s) {
+    const l = [];
+    if (s.loopEnd != null && s.loopEnd > (s.loopStart ?? s.start ?? 0)) l.push({ start: s.loopStart ?? s.start ?? 0, end: s.loopEnd, count: s.loopCount || 0 });
+    for (const x of s.moreLoops || []) if (x && x.end > x.start) l.push({ start: x.start, end: x.end, count: x.count || 0 });
+    return l.sort((a, b) => a.start - b.start);
+  },
+  hasLoop: s => Model.loops(s).length > 0,
   /** Seconds a sound plays for (null if it loops for ever). */
   soundSecs(s) {
     if (s.duration == null || s.plays === 0) return null;
     const one = (s.end ?? s.duration) - (s.start || 0);
-    const vamp = Model.hasLoop(s) ? (s.loopCount ? (s.loopEnd - (s.loopStart ?? s.start ?? 0)) * s.loopCount : null) : 0;
-    if (vamp == null) return null;
+    const ls = Model.loops(s);
+    if (ls.some(x => !x.count)) return null;
+    const vamp = ls.reduce((a, x) => a + (x.end - x.start) * x.count, 0);
     return (one * Math.max(1, s.plays) + vamp) / (s.rate || 1);
   },
   /** Every cue in every cue list, depth first, with its parent. */
@@ -126,7 +143,9 @@ const Model = {
       const verb = c.kind === 'arm' ? (c.ctl.arm ? 'Arm' : 'Disarm') : Model.kinds[c.kind].label;
       return verb + ' ' + (t ? (t.num ? t.num + ' ' : '') + Model.title(t, show) : '(no target)');
     }
-    if (c.kind === 'midi') return 'MIDI ' + Midi.describe(c.midi);
+    if (c.kind === 'midi') return c.midi.type === 'msc' ? 'MSC ' + (Midi.MSC_CMDS[c.midi.mscCmd] || '') + (c.midi.mscQ ? ' ' + c.midi.mscQ : '') : 'MIDI ' + Midi.describe(c.midi);
+    if (c.kind === 'midifile') return c.midifile.fileName ? c.midifile.fileName.replace(/\.[^.]+$/, '') : 'MIDI file (none)';
+    if (c.kind === 'script') { const l = ((c.script.code || '').split('\n').find(x => x.trim() && !x.trim().startsWith('//')) || '').trim(); return l ? 'Script: ' + l.slice(0, 40) : 'Script'; }
     if (c.kind === 'mic') return 'Mic' + (c.mic.deviceName ? ': ' + c.mic.deviceName : '');
     return 'Memo';
   },
@@ -134,7 +153,7 @@ const Model = {
   length(c) {
     if (c.kind === 'sound') {
       const s = c.sound; if (s.duration == null) return null;
-      if (s.plays === 0 || (Model.hasLoop(s) && !s.loopCount)) return 'loop';
+      if (s.plays === 0 || Model.loops(s).some(x => !x.count)) return 'loop';
       return Model.soundSecs(s);
     }
     if (c.kind === 'video') {
@@ -149,6 +168,7 @@ const Model = {
     if (c.kind === 'wait') return c.wait.duration;
     if (c.kind === 'stop' && c.ctl.fade > 0) return c.ctl.fade;
     if (c.kind === 'mic') return 'live';
+    if (c.kind === 'midifile') return c.midifile.duration != null ? c.midifile.duration / (c.midifile.rate || 1) : null;
     return null;
   },
   /** Fills in anything an older or hand-edited show is missing. */
@@ -157,6 +177,7 @@ const Model = {
     const outs = show.settings.outputs;
     for (const s of show.settings.surfaces) {
       s.corners = s.corners || [[0, 0], [1, 0], [1, 1], [0, 1]]; s.masks = s.masks || []; if (s.brightness == null) s.brightness = 1;
+      s.blend = Object.assign({ l: 0, r: 0, t: 0, b: 0, curve: 2.2 }, s.blend || {});
       // Before boxes, each surface was its own projector: make it a projector with one box.
       if (!s.output || !outs.some(o => o.id === s.output)) {
         const o = { id: uid(), name: s.name || 'Projector ' + (outs.length + 1), screen: s.screen || 'window' };
@@ -169,13 +190,16 @@ const Model = {
     for (const l of show.lists) { l.id = l.id || uid(); l.name = l.name || 'Cue list'; l.cues = l.cues || []; }
     for (const [c] of Model.all(show)) {
       const base = Model.newCue(c.kind);
-      for (const k of ['sound', 'fade', 'wait', 'ctl', 'midi', 'mic']) if (base[k]) c[k] = Object.assign(base[k], c[k] || {});
-      for (const k of ['armed', 'hotkey', 'midiIn', 'clockAt', 'second']) if (c[k] === undefined) c[k] = base[k];
+      for (const k of ['sound', 'fade', 'wait', 'ctl', 'midi', 'mic', 'midifile', 'script']) if (base[k]) c[k] = Object.assign(base[k], c[k] || {});
+      for (const k of ['sound', 'mic']) if (c[k]) { c[k].eq = Object.assign({ on: true, low: 0, mid: 0, midF: 1000, high: 0 }, c[k].eq || {}); c[k].verb = Object.assign({ mix: 0, size: 2 }, c[k].verb || {}); }
+      if (c.fade) c.fade.eq = Object.assign({ low: 0, mid: 0, high: 0 }, c.fade.eq || {});
+      for (const k of ['armed', 'hotkey', 'midiIn', 'clockAt', 'tcAt', 'second']) if (c[k] === undefined) c[k] = base[k];
       if (c.kind === 'group') for (const k of ['mode', 'shuffle', 'loopList', 'xfade']) if (c[k] === undefined) c[k] = base[k];
       if (c.kind === 'video') {
         const v = Object.assign(Model.newVisual(c.visual?.content || 'media'), c.visual || {});
         v.spot = Object.assign(Model.newVisual('spot').spot, v.spot || {});
         v.drift = Object.assign(Model.newVisual('media').drift, v.drift || {});
+        v.crop = Object.assign({ t: 0, r: 0, b: 0, l: 0 }, v.crop || {});
         c.visual = v;
       }
       if (c.kind === 'group') c.children = c.children || [];
@@ -268,8 +292,11 @@ const Engine = (() => {
       case 'wait': break;
       case 'mic': startMic(r); break;
       case 'midi':
-        Midi.send(c.midi, c.midi.port).then(ok => { if (!ok) { r.error = 'no MIDI output'; emit(); } });
+        (c.midi.type === 'msc' ? Midi.sendRaw(Midi.msc({ dev: c.midi.mscDev, fmt: c.midi.mscFmt, cmd: c.midi.mscCmd, q: c.midi.mscQ, list: c.midi.mscList }), c.midi.port) : Midi.send(c.midi, c.midi.port))
+          .then(ok => { if (!ok) { r.error = 'no MIDI output'; emit(); } });
         finish(r); retire(r); break;
+      case 'midifile': startMidiFile(r); break;
+      case 'script': runScript(r); break;
       default:
         if (Model.control.includes(c.kind)) { control(r); finish(r); retire(r); }
         else { finish(r); retire(r); }
@@ -380,6 +407,7 @@ const Engine = (() => {
     if (!r.alive || r.paused || r.stopping) return;
     r.paused = true; r.pausedAt = now();
     if (r.snd?.el) r.snd.el.pause();
+    if (r.mf) Midi.allOff(r.cue.midifile.port);
     if (r.snd?.live) Sound.fadeTo(r.snd, SILENCE_DB, 0.05);
     r.children.forEach(pauseRun);
     emit();
@@ -413,7 +441,7 @@ const Engine = (() => {
       if (isFinite(len) && len > 0 && s.plays !== 1) { k = Math.floor(into / len); into -= k * len; }
       if (isFinite(len)) into = Math.min(into, len - 0.05);
       r.playIndex = k; r.loops = 0; r.endFading = false;
-      r.snd.el.currentTime = (s.start || 0) + into;
+      r.snd.el.currentTime = (s.start || 0) + into; r.li = firstLoop(s, (s.start || 0) + into);
       r.t0 = (r.paused ? r.pausedAt : now()) - t * 1000;
       return true;
     }
@@ -448,7 +476,7 @@ const Engine = (() => {
     try {
       const h = await Sound.prepareMic(m.device);
       if (!r.alive || r.stopping) { Sound.stop(h); return; }
-      r.snd = Sound.play(h, { db: m.db, fadeIn: r.lead ? 0 : m.fadeIn, route: m.route, pan: m.pan });
+      r.snd = Sound.play(h, { db: m.db, fadeIn: r.lead ? 0 : m.fadeIn, route: m.route, pan: m.pan, eq: m.eq, verb: m.verb, matrix: m.matrix || Model.defaultMatrix() });
     } catch (e) { r.error = 'microphone not allowed'; finish(r); retire(r); }
     emit();
   }
@@ -466,6 +494,7 @@ const Engine = (() => {
   /** Gone completely: no sound, no picture. */
   function retire(r) {
     r.alive = false;
+    if (r.mf) Midi.allOff(r.cue.midifile.port);
     if (r.vis?.stream) { r.vis.stream.getTracks().forEach(t => t.stop()); r.vis.stream = null; }
     if (!r.done) finish(r);
     runs = runs.filter(x => x !== r || x.children.some(ch => ch.alive));
@@ -494,44 +523,117 @@ const Engine = (() => {
     if (into > 0 && isFinite(len) && len > 0) { k = Math.floor(into / len); into -= k * len; if (s.plays !== 0 && k >= s.plays) { Sound.stop(h); finish(r); retire(r); return; } }
     if (!r.alive) return;
     r.snd = Sound.play(h, { db: s.db, fadeIn: r.xfadeIn ?? (r.lead > 0 ? 0 : s.fadeIn), route: s.route, start: (s.start || 0) + into, loop: wholeLoop && s.plays === 0,
-      pan: s.pan, rate: s.rate, pitch: s.pitch, shape: r.xfadeIn != null ? 'smooth' : s.shape });
+      pan: s.pan, rate: s.rate, pitch: s.pitch, shape: r.xfadeIn != null ? 'smooth' : s.shape, eq: s.eq, verb: s.verb, matrix: s.matrix || Model.defaultMatrix() });
+    r.li = firstLoop(s, (s.start || 0) + into); r.loops = 0;
     if (r.paused) r.snd.el.pause();
     r.playIndex = k;
     r.snd.el.addEventListener('ended', () => {
       if (r.stopping || !r.alive) return;
       // A file with no end point and a play count: ended events count the plays.
       r.playIndex++;
-      if (!r.devamp && (s.plays === 0 || r.playIndex < s.plays)) { r.snd.el.currentTime = s.start || 0; r.snd.el.play(); }
+      if (!r.devamp && (s.plays === 0 || r.playIndex < s.plays)) { r.snd.el.currentTime = s.start || 0; r.li = 0; r.loops = 0; r.snd.el.play(); }
       else endSound(r);
     });
   }
 
   function endSound(r) { Sound.stop(r.snd); retire(r); }
 
+  /** Which loop the play position reaches next. */
+  function firstLoop(s, pos) { const ls = Model.loops(s); let i = 0; while (i < ls.length && pos >= ls[i].end) i++; return i; }
+
   function tickSound(r) {
     const s = r.cue.sound, el = r.snd?.el;
     if (!el || r.stopping) return;
-    // The vamp: back to the loop start each time it reaches the loop end, until it has looped
-    // its count (0 = until a Devamp cue), then on through the rest of the sound
-    if (Model.hasLoop(s) && !r.devamp && el.currentTime >= s.loopEnd && (r.loops || 0) < (s.loopCount || Infinity)) {
-      r.loops = (r.loops || 0) + 1;
-      el.currentTime = s.loopStart ?? s.start ?? 0;
-      return;
+    const ls = Model.loops(s);
+    // The vamps: back to the loop's start each time it reaches the loop's end, until it has looped
+    // its count (0 = until a Devamp cue), then on to the next loop or the rest of the sound.
+    // A Devamp leaves the loop it's in.
+    const L = ls[r.li ?? 0];
+    if (L && el.currentTime >= L.end) {
+      if (!r.devamp && (r.loops || 0) < (L.count || Infinity)) { r.loops = (r.loops || 0) + 1; el.currentTime = L.start; return; }
+      r.li = (r.li ?? 0) + 1; r.loops = 0; r.devamp = false; r.devampedLoop = true;
     }
+    const noVamp = !ls.length;
     // a Devamp with no vamp inside: leaves the start–end loop and plays on to the end of the file
-    if (s.end != null && el.currentTime >= s.end && !(r.devamp && !Model.hasLoop(s))) {
-      if (r.devamp) { endSound(r); return; }
+    if (s.end != null && el.currentTime >= s.end && !(r.devamp && noVamp)) {
+      if (r.devamp || (r.devampedLoop && s.plays === 0)) { endSound(r); return; }
       r.playIndex++;
-      if (s.plays === 0 || r.playIndex < s.plays) el.currentTime = s.start || 0;
+      if (s.plays === 0 || r.playIndex < s.plays) { el.currentTime = s.start || 0; r.li = 0; r.loops = 0; }
       else { endSound(r); return; }
     }
     // Fade out at the end: on the last time through, start fading this long before it finishes
-    const vamping = Model.hasLoop(s) && !r.devamp && (r.loops || 0) < (s.loopCount || Infinity);
+    const vamping = (r.li ?? 0) < ls.length && !(r.devamp && (r.li ?? 0) === ls.length - 1);
     if (s.endFade > 0 && !r.endFading && !vamping && (r.devamp || (s.plays !== 0 && r.playIndex >= s.plays - 1))) {
-      const endPos = r.devamp && !Model.hasLoop(s) ? (s.duration ?? el.duration) : (s.end ?? s.duration ?? el.duration);
+      const endPos = r.devamp && noVamp ? (s.duration ?? el.duration) : (s.end ?? s.duration ?? el.duration);
       const left = (endPos - el.currentTime) / (el.playbackRate || 1);
       if (isFinite(left) && left <= s.endFade) { r.endFading = true; Sound.fadeTo(r.snd, SILENCE_DB, Math.max(0.05, left), 'smooth'); }
     }
+  }
+
+  /* ---------- MIDI files ---------- */
+  const midiFiles = new Map();   // media id -> parsed file (a promise)
+  async function startMidiFile(r) {
+    const m = r.cue.midifile;
+    const url = m.file && await Store.url(m.file);
+    if (!url) { r.error = 'missing file'; finish(r); retire(r); return; }
+    let p = midiFiles.get(m.file);
+    if (!p) { p = fetch(url).then(x => x.arrayBuffer()).then(Midi.parseFile); midiFiles.set(m.file, p); }
+    try { r.mf = await p; } catch (e) { midiFiles.delete(m.file); r.error = e.message; finish(r); retire(r); return; }
+    await Midi.enable();
+    r.out = Midi.output(m.port);
+    if (!r.out) { r.error = 'no MIDI output'; emit(); }
+    r.mi = 0;
+    const el = (r.lead || 0) * (m.rate || 1);   // load to time
+    while (r.mi < r.mf.events.length && r.mf.events[r.mi].t < el) r.mi++;
+  }
+  function tickMidiFile(r) {
+    if (!r.mf || r.stopping) return;
+    const rate = r.cue.midifile.rate || 1, el = (now() - r.t0) / 1000 * rate, ev = r.mf.events, base = performance.now();
+    // send a tenth of a second ahead, timestamped, so the timing doesn't wobble with the page
+    while (r.mi < ev.length && ev[r.mi].t <= el + 0.1) {
+      const e = ev[r.mi++];
+      if (r.out) try { r.out.send(e.d, base + Math.max(0, (e.t - el) / rate * 1000)); } catch (x) { }
+    }
+    if (r.mi >= ev.length && el >= r.mf.duration) { finish(r); retire(r); }
+  }
+
+  /* ---------- script cues ----------
+     JavaScript that runs when the cue fires, with "sa" to control the show. Off on a computer
+     until it's turned on for that show (a show opened from someone else could carry a script). */
+  const scriptsOn = () => { try { return JSON.parse(localStorage.getItem('sav-scripts') || '[]').includes(show?.id); } catch (e) { return false; } };
+  function allowScripts(on) {
+    let l = []; try { l = JSON.parse(localStorage.getItem('sav-scripts') || '[]'); } catch (e) { }
+    l = l.filter(x => x !== show.id); if (on) l.push(show.id);
+    localStorage.setItem('sav-scripts', JSON.stringify(l));
+  }
+  function scriptApi(r) {
+    const live = f => (...a) => (r.alive ? f(...a) : undefined);
+    const byNum = n => [...Model.all(show)].map(([c]) => c).find(c => String(c.num) === String(n));
+    const runsOf = n => { const c = byNum(n); return c ? runs.filter(x => x.alive && (x.cue.id === c.id || ancestorIs(x, c.id))) : []; };
+    return {
+      go: live(() => go()),
+      start: live(n => { const c = byNum(n); if (c) trigger(c.id); else toast('Script: no cue ' + n); }),
+      stop: live((n, fade) => runsOf(n).forEach(x => stop(x, fade))),
+      pause: live(n => runsOf(n).forEach(pauseRun)),
+      resume: live(n => runsOf(n).forEach(resumeRun)),
+      standby: live(n => { const c = byNum(n), tp = c && topOf(c.id); if (!tp) return; const li = Model.listIndexOf(show, tp.id); if (li !== show._li) setList(li); standby = tp.id; loadAt = 0; prepareUpcoming(); emit(); }),
+      fadeAll: live(() => fadeAll()), panic: live(() => panic(true)),
+      midi: live((type, channel, a, b) => Midi.send({ type, channel, a, b })),
+      msc: live(o => Midi.sendRaw(Midi.msc(o || {}))),
+      say: live(t => toast(String(t), 4000)),
+      wait: s => new Promise(res => setTimeout(res, (+s || 0) * 1000)),
+      playing: () => runs.filter(x => x.alive && !x.parent).map(x => x.cue.num || Model.title(x.cue, show)),
+      cue: n => byNum(n) || null,
+      get timecode() { return typeof TC !== 'undefined' ? TC.text(TC.now) : null; }
+    };
+  }
+  function runScript(r) {
+    const c = r.cue, done = () => { if (r.alive) { finish(r); retire(r); } };
+    if (!scriptsOn()) { r.error = 'scripts are off'; toast(`Script cue ${c.num || ''} didn’t run: script cues are off for this show on this computer (Settings).`, 6000); return done(); }
+    let fn;
+    try { fn = new (Object.getPrototypeOf(async function () { }).constructor)('sa', c.script.code || ''); }
+    catch (e) { r.error = 'script error'; toast(`Script cue ${c.num || ''}: ${e.message}`, 6000); return done(); }
+    Promise.resolve().then(() => fn(scriptApi(r))).catch(e => { r.error = 'script error'; toast(`Script cue ${c.num || ''}: ${e.message}`, 6000); }).finally(done);
   }
 
   /* ---------- pictures ---------- */
@@ -633,6 +735,21 @@ const Engine = (() => {
 
   /* ---------- fades ---------- */
 
+  /** EQ fade: steps the three bands towards the Fade cue's values. */
+  function fadeEq(t, f, d) {
+    const base = t.cue.sound?.eq || t.cue.mic?.eq || {};
+    const from = t.eqNow || { low: base.low || 0, mid: base.mid || 0, high: base.high || 0 };
+    const to = { low: f.eq.low || 0, mid: f.eq.mid || 0, high: f.eq.high || 0 };
+    const t0 = now(), dur = Math.max(1, d * 1000);
+    const step = () => {
+      if (!t.alive || t.stopping) return;
+      const k = ease(clamp((now() - t0) / dur, 0, 1), f.shape);
+      t.eqNow = { low: from.low + (to.low - from.low) * k, mid: from.mid + (to.mid - from.mid) * k, high: from.high + (to.high - from.high) * k };
+      Sound.setEq(t.snd, Object.assign({}, base, t.eqNow, { on: true }));
+      if (k < 1) setTimeout(step, 30);
+    };
+    step();
+  }
   function targets(id) {
     return runs.filter(x => x.alive && !x.stopping && (x.cue.id === id || ancestorIs(x, id)) && ['sound', 'video', 'mic'].includes(x.cue.kind));
   }
@@ -643,6 +760,9 @@ const Engine = (() => {
     const f = r.cue.fade, d = f.duration || 0;
     for (const t of targets(f.target)) {
       if (t.snd && (f.changeSound || f.stop)) Sound.fadeTo(t.snd, f.stop ? SILENCE_DB : f.db, d, f.shape);
+      // channel levels: each crosspoint of the target's output grid that has a value here
+      if (t.snd?.cells && f.changeLevels && !f.stop) (f.levels || []).forEach((row, o) => (row || []).forEach((db, i) => { if (db != null) Sound.fadeCell(t.snd, o, i, db, d, f.shape); }));
+      if (t.snd?.eq && f.changeEq && !f.stop) fadeEq(t, f, d);
       if (t.vis && (f.changePicture || f.stop)) {
         t.vis.fade = { from: t.vis.opacity, to: f.stop ? 0 : f.opacity, t0: now(), dur: d * 1000, shape: f.shape };
       }
@@ -667,6 +787,7 @@ const Engine = (() => {
     if (r.state === 'delay') { retire(r); return; }
     r.stopping = true;
     if (r.cue.kind === 'group') { r.children.forEach(ch => stop(ch, sec)); retire(r); return; }
+    if (r.cue.kind === 'midifile' || r.cue.kind === 'script') { retire(r); return; }
     const own = r.cue.kind === 'sound' ? r.cue.sound.fadeOut : r.cue.kind === 'video' ? r.cue.visual.fadeOut : r.cue.kind === 'mic' ? r.cue.mic.fadeOut : 0;
     const t = sec ?? own ?? 0;
     if (r.snd) Sound.fadeTo(r.snd, SILENCE_DB, t);
@@ -694,7 +815,7 @@ const Engine = (() => {
 
   function stopAll(instant) {
     follows = [];
-    for (const r of runs) { if (r.snd) Sound.stop(r.snd); if (r.vis?.stream) r.vis.stream.getTracks().forEach(t => t.stop()); r.alive = false; r.done = true; }
+    for (const r of runs) { if (r.mf) Midi.allOff(r.cue.midifile.port); if (r.snd) Sound.stop(r.snd); if (r.vis?.stream) r.vis.stream.getTracks().forEach(t => t.stop()); r.alive = false; r.done = true; }
     runs = [];
     emit();
   }
@@ -710,6 +831,7 @@ const Engine = (() => {
       if (r.state !== 'run') continue;
       if (r.cue.kind === 'sound') tickSound(r);
       else if (r.cue.kind === 'video') tickVisual(r);
+      else if (r.cue.kind === 'midifile') tickMidiFile(r);
       else if (r.cue.kind === 'wait' && t - r.t0 >= r.cue.wait.duration * 1000) { finish(r); retire(r); }
       else if (r.cue.kind === 'fade' && t >= r.fadeEnd) { finish(r); retire(r); }
     }
@@ -773,12 +895,14 @@ const Engine = (() => {
     }
     if (c.kind === 'wait') return { elapsed: el, total: c.wait.duration };
     if (c.kind === 'fade') return { elapsed: el, total: c.fade.duration };
+    if (c.kind === 'midifile' && c.midifile.duration != null) return { elapsed: el, total: c.midifile.duration / (c.midifile.rate || 1) };
     return { elapsed: el };
   }
 
   return {
     load, go, playOnly, stop, fadeAll, panic, stopAll, timing, prepareUpcoming,
-    pauseRun, resumeRun, pauseAll, resumeAll, togglePause, trigger, devamp, setList, seek,
+    pauseRun, resumeRun, pauseAll, resumeAll, togglePause, trigger, devamp, setList, seek, allowScripts,
+    get scriptsOn() { return scriptsOn(); },
     get anyPaused() { return runs.some(r => r.alive && r.paused); },
     /** Load to time: seconds into the standby cue that the next GO starts from. */
     get loadAt() { return loadAt; }, set loadAt(v) { loadAt = Math.max(0, +v || 0); emit(); },

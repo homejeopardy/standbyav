@@ -3,7 +3,11 @@
      file -> cue level/fades -> mains bus (outputs 1-2) and/or monitors bus (outputs 3-4) -> chosen device
    With the SQ5+ on USB, Chrome sees a many-channel device, so mains land on USB 1-2 and
    monitors on USB 3-4. On a device with only two outputs (a laptop's speakers) the monitors
-   bus has nowhere to go and is left silent; the status bar says so. */
+   bus has nowhere to go and is left silent; the status bar says so.
+   A cue can also skip the two buses and use its own output grid ("Custom outputs"): a level
+   from each side of the file to each output, on devices with up to 16 outputs.
+   Each sound also has a 3-band EQ and a reverb send:
+     file -> EQ (low shelf, mid, high shelf) -> pan -> dry + reverb -> level/fades -> ducking -> out */
 'use strict';
 
 const Sound = (() => {
@@ -26,7 +30,7 @@ const Sound = (() => {
 
   function build() {
     const max = ctx.destination.maxChannelCount || 2;
-    channels = max >= 4 ? 4 : Math.max(1, Math.min(2, max));
+    channels = max >= 4 ? Math.min(max, 16) : Math.max(1, Math.min(2, max));
     mains = bus(); mons = bus();
     if (channels < 2) {
       // A mono output: let the browser mix the mains down; monitors have nowhere to go.
@@ -40,7 +44,7 @@ const Sound = (() => {
       const sm = ctx.createChannelSplitter(2);
       mains.connect(sm); sm.connect(merger, 0, 0); sm.connect(merger, 1, 1);
     }
-    if (channels === 4) {
+    if (channels >= 4) {
       const sn = ctx.createChannelSplitter(2);
       mons.connect(sn); sn.connect(merger, 0, 2); sn.connect(merger, 1, 3);
     }
@@ -63,19 +67,96 @@ const Sound = (() => {
     return ctx;
   }
 
+  /** The chain every sound goes through after its source. */
+  function chain(src) {
+    const up = bus();               // mono files come out of both sides
+    const eq = [['lowshelf', 120], ['peaking', 1000], ['highshelf', 8000]].map(([type, f]) => {
+      const b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = f; b.gain.value = 0; if (type === 'peaking') b.Q.value = 0.9; return b;
+    });
+    const pan = ctx.createStereoPanner();
+    const dry = ctx.createGain();
+    const g = ctx.createGain(); g.gain.value = 0;
+    const dk = ctx.createGain();    // ducking, kept apart from the cue's own level and fades
+    src.connect(up); up.connect(eq[0]); eq[0].connect(eq[1]); eq[1].connect(eq[2]); eq[2].connect(pan);
+    pan.connect(dry); dry.connect(g); g.connect(dk);
+    return { src, up, eq, pan, dry, g, dk, routed: false, stopped: false, shape: 'even' };
+  }
+
   /** Makes the nodes for one sound, ready to start instantly. */
   function prepare(url) {
     if (!ctx) return null;
     const el = new Audio();
     el.preload = 'auto';
     el.src = url;
-    const src = ctx.createMediaElementSource(el);
-    const up = bus();               // mono files come out of both sides
-    const pan = ctx.createStereoPanner();
-    const g = ctx.createGain(); g.gain.value = 0;
-    const dk = ctx.createGain();    // ducking, kept apart from the cue's own level and fades
-    src.connect(up); up.connect(pan); pan.connect(g); g.connect(dk);
-    return { el, src, up, pan, g, dk, url, routed: false, stopped: false, shape: 'even' };
+    const h = chain(ctx.createMediaElementSource(el));
+    h.el = el; h.url = url;
+    return h;
+  }
+
+  /** EQ: { low, mid, midF, high } in dB (mid at midF Hz). */
+  function setEq(h, e) {
+    if (!h?.eq || !ctx) return;
+    const t = ctx.currentTime, on = e && e.on !== false;
+    h.eq[0].gain.setTargetAtTime(on ? e.low || 0 : 0, t, 0.02);
+    h.eq[1].gain.setTargetAtTime(on ? e.mid || 0 : 0, t, 0.02);
+    h.eq[1].frequency.setTargetAtTime(clamp(e?.midF || 1000, 60, 16000), t, 0.02);
+    h.eq[2].gain.setTargetAtTime(on ? e.high || 0 : 0, t, 0.02);
+  }
+
+  /* Reverb: a made-up room (decaying noise), so there's no file to load. */
+  const irs = new Map();
+  function room(sec) {
+    sec = clamp(Math.round(sec * 2) / 2, 0.5, 8);
+    if (irs.has(sec)) return irs.get(sec);
+    const n = Math.floor(ctx.sampleRate * sec), b = ctx.createBuffer(2, n, ctx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = b.getChannelData(ch);
+      for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 3.5);
+    }
+    irs.set(sec, b);
+    return b;
+  }
+  /** Reverb: { mix: 0–100 (% wet), size: seconds }. */
+  function setVerb(h, v) {
+    if (!h?.pan || !ctx) return;
+    const mix = clamp((v?.mix || 0) / 100, 0, 1), t = ctx.currentTime;
+    if (mix > 0 && !h.conv) {
+      h.conv = ctx.createConvolver(); h.wet = ctx.createGain(); h.wet.gain.value = 0;
+      h.conv.buffer = room(v.size || 2); h.convSize = v.size || 2;
+      h.pan.connect(h.conv); h.conv.connect(h.wet); h.wet.connect(h.g);
+    }
+    if (h.conv && (v?.size || 2) !== h.convSize) { h.conv.buffer = room(v.size || 2); h.convSize = v.size || 2; }
+    h.dry.gain.setTargetAtTime(Math.cos(mix * Math.PI / 2) ** 0.5, t, 0.03);
+    if (h.wet) h.wet.gain.setTargetAtTime(Math.sin(mix * Math.PI / 2) * 1.4, t, 0.03);
+  }
+
+  /* Custom outputs: a level from each side of the file (L, R) to each output.
+     matrix[o] = [dB from L, dB from R], null = not sent. */
+  function routeCustom(h, matrix) {
+    h.split = ctx.createChannelSplitter(2);
+    h.dk.connect(h.split);
+    h.cells = [];
+    for (let o = 0; o < channels; o++) {
+      h.cells[o] = [0, 1].map(i => {
+        const gn = ctx.createGain(); const db = matrix?.[o]?.[i];
+        gn.gain.value = db == null ? 0 : dbToGain(db);
+        h.split.connect(gn, i);
+        if (merger) gn.connect(merger, 0, o); else gn.connect(ctx.destination);
+        return gn;
+      });
+    }
+  }
+  function setMatrix(h, matrix) {
+    if (!h?.cells || !ctx) return;
+    const t = ctx.currentTime;
+    h.cells.forEach((row, o) => row.forEach((gn, i) => { const db = matrix?.[o]?.[i]; gn.gain.setTargetAtTime(db == null ? 0 : dbToGain(db), t, 0.02); }));
+  }
+  /** Fades one crosspoint of the output grid (a Fade cue with channel levels). */
+  function fadeCell(h, o, i, db, sec, shape) {
+    const gn = h?.cells?.[o]?.[i]; if (!gn || h.stopped) return;
+    const p = gn.gain, t = ctx.currentTime, cur = p.value, to = db == null ? 0 : dbToGain(db);
+    p.cancelScheduledValues(t); p.setValueAtTime(cur, t);
+    if (sec > 0) curve(p, cur, to, sec, shape || 'even'); else p.setValueAtTime(to, t);
   }
 
   /** Live input (a Mic cue): the same chain as a file, fed from a microphone or line input. */
@@ -84,25 +165,27 @@ const Sound = (() => {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: {
       deviceId: deviceId ? { exact: deviceId } : undefined,
       echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
-    const src = ctx.createMediaStreamSource(stream);
-    const up = bus(), pan = ctx.createStereoPanner(), g = ctx.createGain(), dk = ctx.createGain();
-    g.gain.value = 0;
-    src.connect(up); up.connect(pan); pan.connect(g); g.connect(dk);
-    return { el: null, stream, src, up, pan, g, dk, routed: false, stopped: false, shape: 'even', live: true };
+    const h = chain(ctx.createMediaStreamSource(stream));
+    return Object.assign(h, { el: null, stream, live: true });
   }
   async function inputs() {
     try { return (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput'); } catch (e) { return []; }
   }
 
-  /** Starts a sound. opts: { db, fadeIn, route: 'both'|'mains'|'mons', start, loop, pan, rate, pitch, shape } */
+  /** Starts a sound. opts: { db, fadeIn, route: 'both'|'mains'|'mons'|'custom', matrix, eq, verb, start, loop, pan, rate, pitch, shape } */
   function play(h, opts) {
     if (!h) return null;
     const route = opts.route || 'both';
     if (!h.routed) {
-      if (route !== 'mons') h.dk.connect(mains);
-      if (route !== 'mains') h.dk.connect(mons);
+      if (route === 'custom') routeCustom(h, opts.matrix);
+      else {
+        if (route !== 'mons') h.dk.connect(mains);
+        if (route !== 'mains') h.dk.connect(mons);
+      }
       h.routed = true;
     }
+    if (opts.eq) setEq(h, opts.eq);
+    if (opts.verb) setVerb(h, opts.verb);
     h.shape = opts.shape || 'even';
     setPan(h, opts.pan || 0);
     if (h.el) {
@@ -168,12 +251,15 @@ const Sound = (() => {
     if (sec > 0) curve(p, cur, target, sec, 'smooth'); else p.setValueAtTime(target, t);
   }
 
+  function unhook(h) {
+    for (const n of [h.dk, h.g, h.dry, h.pan, h.up, h.src, h.conv, h.wet, h.split, ...(h.eq || []), ...(h.cells || []).flat()]) { try { n?.disconnect(); } catch (e) { } }
+  }
   function stop(h) {
     if (!h || h.stopped) return;
     h.stopped = true;
-    if (h.stream) { h.stream.getTracks().forEach(t => t.stop()); try { h.dk.disconnect(); h.g.disconnect(); h.pan.disconnect(); h.up.disconnect(); h.src.disconnect(); } catch (e) { } return; }
+    if (h.stream) { h.stream.getTracks().forEach(t => t.stop()); unhook(h); return; }
     try { h.el.pause(); } catch (e) { }
-    try { h.dk?.disconnect(); h.g.disconnect(); h.pan?.disconnect(); h.up.disconnect(); h.src.disconnect(); } catch (e) { }
+    unhook(h);
     h.el.removeAttribute('src');
     try { h.el.load(); } catch (e) { }
   }
@@ -195,7 +281,7 @@ const Sound = (() => {
   }
 
   return {
-    ensure, prepare, prepareMic, inputs, play, fadeTo, stop, devices, setPan, setRate, duck,
+    ensure, prepare, prepareMic, inputs, play, fadeTo, stop, devices, setPan, setRate, duck, setEq, setVerb, setMatrix, fadeCell,
     get ready() { return !!ctx && ctx.state === 'running'; },
     get channels() { return channels; },
     get prefs() { return prefs; },

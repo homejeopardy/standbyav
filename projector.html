@@ -11,6 +11,11 @@ body.preview{cursor:default}
 .warp{position:absolute;left:0;top:0;transform-origin:0 0;overflow:hidden}
 .content{position:absolute;inset:0;z-index:0}
 .dim{position:absolute;inset:0;background:#000;pointer-events:none;z-index:1}
+.edge{position:absolute;inset:0;pointer-events:none;z-index:1}
+.item .vig{position:absolute;inset:0;pointer-events:none}
+.item.text.moving{padding:0;display:block}
+.item.text .tx{position:absolute;left:0;right:0;padding:0 6%;box-sizing:border-box}
+.item.text.crawl .tx{white-space:pre;right:auto;padding:0;top:50%}
 .grid{position:absolute;inset:0;pointer-events:none;z-index:2}
 .grid svg{display:block}
 .item{position:absolute;inset:0;display:flex;overflow:hidden}
@@ -30,6 +35,6 @@ body.preview #hint{display:none}
 <div id="stage"><svg id="masks"></svg></div>
 <div id="hint">Click here to fill this screen<small>Or press any key. Do this once each time the window opens.</small></div>
 <script src="js/warp.js?v=2"></script>
-<script src="js/projector.js?v=4"></script>
+<script src="js/projector.js?v=5"></script>
 </body>
 </html>

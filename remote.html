@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#1E1E1E">
+<title>Standby AV Remote</title>
+<style>
+:root{--bg:#1E1E1E;--panel:#2A2A2A;--line:#3A3A3A;--ink:#EDEDED;--dim:#9A9A9A;--go:#3FC25E;--standby:#F2B43C;--red:#D9534F}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.3 system-ui,-apple-system,"Helvetica Neue",sans-serif;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+body{display:flex;flex-direction:column;padding:max(12px,env(safe-area-inset-top)) 14px max(14px,env(safe-area-inset-bottom))}
+button{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;touch-action:manipulation}
+button:active{filter:brightness(1.4)}
+button:disabled{opacity:.35}
+#join{margin:auto;width:100%;max-width:360px;display:flex;flex-direction:column;gap:12px;text-align:center}
+#join h1{margin:0 0 4px;font-size:24px}
+#join input{font:700 26px system-ui;letter-spacing:.15em;text-align:center;text-transform:uppercase;padding:12px;border-radius:12px;border:1px solid var(--line);background:#111;color:var(--ink)}
+#app{display:none;flex:1;flex-direction:column;gap:10px;min-height:0}
+.top{display:flex;justify-content:space-between;align-items:center;font-size:13px;color:var(--dim)}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--red);margin-right:6px}
+.dot.ok{background:var(--go)}
+.sb{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+.sb small{color:var(--dim);font-size:11px;letter-spacing:.08em;font-weight:700}
+.sb .n{font-size:24px;font-weight:700;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sb .n b{color:var(--standby);margin-right:8px}
+.sb .notes{color:#E8D49A;font-size:15px;margin-top:6px;white-space:pre-wrap;max-height:4.2em;overflow:hidden}
+.sb .nx{color:var(--dim);font-size:13px;margin-top:6px}
+#go{flex:1;min-height:150px;font-size:64px;font-weight:800;color:var(--go);background:#141414;border:3px solid var(--go);border-radius:22px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.row3{grid-template-columns:1fr 1fr 1fr}
+#panic{background:#5A2120;border-color:#8A3330;color:#FFD9D6;font-weight:700}
+#playing{display:flex;flex-direction:column;gap:6px;max-height:28vh;overflow:auto}
+.pl{background:#242424;border-radius:10px;padding:8px 10px;font-size:14px}
+.pl .t{display:flex;justify-content:space-between;gap:8px}
+.pl .t span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pl .bar{height:5px;background:#333;border-radius:3px;margin-top:6px;overflow:hidden}
+.pl .bar i{display:block;height:100%;background:var(--go)}
+.pl.paused .bar i{background:var(--standby)}
+.empty{color:var(--dim);font-size:14px;text-align:center;padding:6px}
+.view{color:var(--dim);font-size:13px;text-align:center}
+</style>
+</head>
+<body>
+<div id="join">
+  <h1>Standby AV Remote</h1>
+  <div class="view">Type the room code from Standby AV’s Settings → Phone remote, or scan its QR code.</div>
+  <input id="code" maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ROOMCODE">
+  <button id="joinBtn" style="background:var(--go);color:#0B2914;font-weight:700;border:0">Join</button>
+</div>
+<div id="app">
+  <div class="top"><span><span class="dot" id="dot"></span><span id="status">Connecting…</span></span><button id="leave" style="padding:6px 10px;font-size:13px">Leave</button></div>
+  <div class="sb"><small>STANDING BY</small><div class="n" id="sbName">—</div><div class="notes" id="sbNotes"></div><div class="nx" id="next"></div></div>
+  <button id="go">GO</button>
+  <div class="row row3"><button id="prev">◀ Back</button><button id="pause">Pause all</button><button id="nextBtn">Next ▶</button></div>
+  <div class="row"><button id="fadeAll">Fade out all</button><button id="panic">Panic</button></div>
+  <div class="view" id="viewOnly" hidden>This computer allows watching only: the buttons are off.</div>
+  <div id="playing"></div>
+</div>
+<script src="js/relay.js?v=1"></script>
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const clean = s => String(s || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 8);
+const phone = localStorage.getItem('sav-phone') || Math.random().toString(36).slice(2, 10);
+localStorage.setItem('sav-phone', phone);
+let link = null, last = null, lastAt = 0, wake = null;
+
+function fmt(s) { if (s == null) return ''; s = Math.max(0, s); const m = Math.floor(s / 60); return m + ':' + String(Math.floor(s % 60)).padStart(2, '0'); }
+
+function join(room) {
+  room = clean(room); if (room.length < 4) return;
+  localStorage.setItem('sav-remote-room', room);
+  history.replaceState(null, '', location.pathname);
+  $('#join').style.display = 'none'; $('#app').style.display = 'flex';
+  link = Relay.join(room, (type, m) => { if (type === 'state') { last = m; lastAt = Date.now(); draw(); } }, ok => { link && ok && link.send('hello', { phone }); status(); });
+  setInterval(() => { if (link?.connected) link.send('hello', { phone }); }, 5000);
+  setInterval(status, 1000);
+  navigator.wakeLock?.request('screen').then(w => wake = w).catch(() => { });
+}
+function status() {
+  const fresh = Date.now() - lastAt < 6000;
+  $('#dot').className = 'dot' + (link?.connected && fresh ? ' ok' : '');
+  $('#status').textContent = !link?.connected ? 'Connecting to the relay…' : !fresh ? 'Waiting for Standby AV (is the remote on there?)' : (last?.show || 'Connected') + (last?.list ? ' · ' + last.list : '');
+}
+function draw() {
+  const s = last; if (!s) return;
+  if (!s.open) { $('#sbName').textContent = 'No show open'; return; }
+  $('#sbName').innerHTML = s.standby ? `<b>${esc(s.standby.num)}</b>${esc(s.standby.title)}` : 'End of the cue list';
+  $('#sbNotes').textContent = s.standby?.notes || '';
+  $('#next').textContent = s.next ? 'Next: ' + (s.next.num ? s.next.num + ' ' : '') + s.next.title : '';
+  $('#pause').textContent = s.paused ? 'Carry on' : 'Pause all';
+  $('#viewOnly').hidden = s.control !== false;
+  for (const b of ['#go', '#prev', '#pause', '#nextBtn', '#fadeAll', '#panic']) $(b).disabled = s.control === false;
+  $('#playing').innerHTML = s.playing.length ? s.playing.map(p => `<div class="pl ${p.paused ? 'paused' : ''}"><div class="t"><span>${esc(p.num)} ${esc(p.title)}</span><span>${p.delay ? 'waiting' : p.paused ? 'paused' : p.tot ? '−' + fmt(p.tot - p.el) : fmt(p.el)}</span></div>${p.tot ? `<div class="bar"><i style="width:${Math.min(100, p.el / p.tot * 100).toFixed(1)}%"></i></div>` : ''}</div>`).join('') : '<div class="empty">Nothing playing</div>';
+}
+const cmd = action => { if (!link) return; link.send('cmd', { action, phone }); navigator.vibrate?.(15); };
+$('#go').onclick = () => cmd('go');
+$('#prev').onclick = () => cmd('prev');
+$('#nextBtn').onclick = () => cmd('next');
+$('#pause').onclick = () => cmd('pause');
+$('#fadeAll').onclick = () => cmd('fadeAll');
+let panicAt = 0;
+$('#panic').onclick = () => { cmd('panic'); panicAt = Date.now(); };
+$('#leave').onclick = () => { localStorage.removeItem('sav-remote-room'); location.reload(); };
+$('#joinBtn').onclick = () => join($('#code').value);
+$('#code').onkeydown = e => { if (e.key === 'Enter') join($('#code').value); };
+document.addEventListener('visibilitychange', () => { if (!document.hidden && link) navigator.wakeLock?.request('screen').then(w => wake = w).catch(() => { }); });
+const start = clean(new URLSearchParams(location.search).get('room')) || localStorage.getItem('sav-remote-room');
+if (start) join(start); else $('#code').focus();
+</script>
+</body>
+</html>
