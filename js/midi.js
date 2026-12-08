@@ -62,7 +62,16 @@ const Midi = (() => {
     if (t.type === 'noteoff') return 'Note off ' + t.a + ch;
     if (t.type === 'cc') return 'Controller ' + t.a + ch;
     if (t.type === 'pc') return 'Program ' + t.a + ch;
+    if (t.type === 'sq') return 'SQ5 scene ' + sqScene(t) + ch;
     return t.type;
+  }
+
+  /* Allen & Heath SQ scene recall (SQ MIDI Protocol V1.6, 3.1): bank change then program change,
+     Bn 00 BK Cn PG. Scenes 1–128 = bank 0, 129–256 = bank 1, 257–300 = bank 2; PG = place in the bank from 0. */
+  const sqScene = t => clamp(Math.round(+t.sqScene || 1), 1, 300);
+  function sqBytes(t) {
+    const ch = clamp((t.channel || 1) - 1, 0, 15), s = sqScene(t) - 1;
+    return [0xB0 | ch, 0x00, Math.floor(s / 128), 0xC0 | ch, s % 128];
   }
 
   /** Sends one message. Returns false if there's no output. */
@@ -77,6 +86,7 @@ const Midi = (() => {
     else if (m.type === 'noteoff') o.send([0x80 | ch, a, 0]);
     else if (m.type === 'cc') o.send([0xB0 | ch, a, b]);
     else if (m.type === 'pc') o.send([0xC0 | ch, a]);
+    else if (m.type === 'sq') o.send(sqBytes(m));
     return true;
   }
 
@@ -153,7 +163,7 @@ const Midi = (() => {
   return {
     /** Feeds a message in as if it came from a device (for testing). */
     inject(d) { onMessage({ data: new Uint8Array(d), timeStamp: performance.now() }); },
-    msc, parseMsc, sendRaw, parseFile, allOff, output, MSC_CMDS, MSC_FMTS, onRaw: f => rawHandlers.add(f), get sysex() { return sysex; },
+    msc, parseMsc, sendRaw, sqBytes, parseFile, allOff, output, MSC_CMDS, MSC_FMTS, onRaw: f => rawHandlers.add(f), get sysex() { return sysex; },
     enable, outputs, inputs, send, matches, describe,
     get ready() { return !!access; }, get supported() { return !!navigator.requestMIDIAccess; },
     prefs, setOut(name) { prefs.out = name; localStorage.setItem(KEY, JSON.stringify(prefs)); emit(); },

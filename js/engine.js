@@ -58,7 +58,7 @@ const Model = {
     if (kind === 'fade') c.fade = { target: null, changeSound: true, db: SILENCE_DB, changePicture: false, opacity: 0, duration: 3, stop: true,
       shape: 'even', changeView: false, zoom: 1, x: 0, y: 0, changeLevels: false, levels: [], changeEq: false, eq: { low: 0, mid: 0, high: 0 } };
     if (Model.control.includes(kind)) c.ctl = { target: null, fade: null, arm: true };
-    if (kind === 'midi') c.midi = { port: '', type: 'pc', channel: 1, a: 0, b: 100, mscDev: 127, mscFmt: 1, mscCmd: 1, mscQ: '', mscList: '' };
+    if (kind === 'midi') c.midi = { port: '', type: 'pc', channel: 1, a: 0, b: 100, sqScene: 1, mscDev: 127, mscFmt: 1, mscCmd: 1, mscQ: '', mscList: '' };
     if (kind === 'midifile') c.midifile = { file: null, fileName: '', duration: null, port: '', rate: 1 };
     if (kind === 'script') c.script = { code: '// Runs when this cue fires. For example:\n// sa.start(5); await sa.wait(2); sa.stop(5, 3);\n' };
     if (kind === 'mic') c.mic = { device: '', deviceName: '', db: 0, route: 'both', pan: 0, fadeIn: 0, fadeOut: 1,
@@ -143,7 +143,7 @@ const Model = {
       const verb = c.kind === 'arm' ? (c.ctl.arm ? 'Arm' : 'Disarm') : Model.kinds[c.kind].label;
       return verb + ' ' + (t ? (t.num ? t.num + ' ' : '') + Model.title(t, show) : '(no target)');
     }
-    if (c.kind === 'midi') return c.midi.type === 'msc' ? 'MSC ' + (Midi.MSC_CMDS[c.midi.mscCmd] || '') + (c.midi.mscQ ? ' ' + c.midi.mscQ : '') : 'MIDI ' + Midi.describe(c.midi);
+    if (c.kind === 'midi') return c.midi.type === 'msc' ? 'MSC ' + (Midi.MSC_CMDS[c.midi.mscCmd] || '') + (c.midi.mscQ ? ' ' + c.midi.mscQ : '') : c.midi.type === 'sq' ? 'SQ5 scene ' + (c.midi.sqScene || 1) : 'MIDI ' + Midi.describe(c.midi);
     if (c.kind === 'midifile') return c.midifile.fileName ? c.midifile.fileName.replace(/\.[^.]+$/, '') : 'MIDI file (none)';
     if (c.kind === 'script') { const l = ((c.script.code || '').split('\n').find(x => x.trim() && !x.trim().startsWith('//')) || '').trim(); return l ? 'Script: ' + l.slice(0, 40) : 'Script'; }
     if (c.kind === 'mic') return 'Mic' + (c.mic.deviceName ? ': ' + c.mic.deviceName : '');

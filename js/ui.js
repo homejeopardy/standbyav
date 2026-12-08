@@ -1323,7 +1323,7 @@ const Inspector = (() => {
       const m = c.midi, outs = Midi.outputs();
       h += '<div class="sec"></div>';
       h += f('Send to', Midi.ready ? sel(c, 'midi.port', [['', 'Default (' + (Midi.prefs.out || outs[0]?.name || 'none') + ')']].concat(outs.map(o => [o.name, o.name]))) : '<button data-act="midiAllow">Allow MIDI</button>');
-      h += f('Message', sel(c, 'midi.type', [['pc', 'Program change (scene recall)'], ['cc', 'Controller (CC)'], ['note', 'Note on'], ['noteoff', 'Note off'], ['msc', 'MIDI Show Control (MSC)']]));
+      h += f('Message', sel(c, 'midi.type', [['sq', 'SQ5 scene recall'], ['pc', 'Program change (scene recall)'], ['cc', 'Controller (CC)'], ['note', 'Note on'], ['noteoff', 'Note off'], ['msc', 'MIDI Show Control (MSC)']]));
       if (m.type === 'msc') {
         h += f('Command', sel(c, 'midi.mscCmd', Object.entries(Midi.MSC_CMDS).map(([k, l]) => [k, l]), 'int'));
         if ([1, 2, 3, 5].includes(+m.mscCmd)) h += f('Cue number', txt(c, 'midi.mscQ', 'blank = the desk’s next cue')) + f('Cue list', txt(c, 'midi.mscList', 'optional'));
@@ -1336,10 +1336,16 @@ const Inspector = (() => {
     }
     if (c.kind === 'midi' && c.midi.type !== 'msc') {
       const m = c.midi;
-      h += f('Channel', num(c, 'midi.channel', { min: 1, max: 16, step: 1 }));
+      h += f('Channel', num(c, 'midi.channel', { min: 1, max: 16, step: 1 }) + (m.type === 'sq' ? '<span class="muted">the SQ5’s own MIDI channel: Utility → General → MIDI</span>' : ''));
+      if (m.type === 'sq') {
+        h += f('Scene', num(c, 'midi.sqScene', { min: 1, max: 300, step: 1 }) + '<span class="muted">1–300, as numbered on the SQ5</span>');
+        h += '<p class="muted" style="margin-top:6px">Recalls a saved scene on the SQ5 (a blank scene can’t be recalled). By USB cable the SQ5 is a MIDI device; over the mixer’s Wi‑Fi, run Allen &amp; Heath MIDI Control on this computer and send to its port.</p>';
+        h += f('', '<button data-act="midiSettings">MIDI settings…</button>');
+      } else {
       h += f({ pc: 'Program', cc: 'Controller', note: 'Note', noteoff: 'Note' }[m.type], num(c, 'midi.a', { min: 0, max: 127, step: 1 }) + (m.type === 'pc' ? '<span class="muted">0–127 (some desks count from 1)</span>' : ''));
       if (m.type === 'cc' || m.type === 'note') h += f(m.type === 'cc' ? 'Value' : 'Velocity', num(c, 'midi.b', { min: 0, max: 127, step: 1 }));
       h += f('', '<button data-act="midiSettings">MIDI settings…</button>');
+      }
     }
     if (c.kind === 'midifile') {
       const outs = Midi.outputs();
