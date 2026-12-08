@@ -1,7 +1,7 @@
 /* Standby AV: sound output.
    Every sound goes through one Web Audio graph:
      file -> cue level/fades -> mains bus (outputs 1-2) and/or monitors bus (outputs 3-4) -> chosen device
-   With the SQ5+ on USB, Chrome sees a many-channel device, so mains land on USB 1-2 and
+   With the SQ5 on USB, Chrome sees a many-channel device, so mains land on USB 1-2 and
    monitors on USB 3-4. On a device with only two outputs (a laptop's speakers) the monitors
    bus has nowhere to go and is left silent; the status bar says so.
    A cue can also skip the two buses and use its own output grid ("Custom outputs"): a level

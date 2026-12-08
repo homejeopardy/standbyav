@@ -1059,7 +1059,7 @@ const UI = (() => {
     const p = Sound.prefs;
     const named = devs.some(d => d.label);
     $('#soundBody').innerHTML = `
-      <p>Choose the SQ5+ (its USB connection). Mains go to USB 1–2 and the monitors to USB 3–4, so route those on the desk.</p>
+      <p>Choose the SQ5 (its USB connection). Mains go to USB 1–2 and the monitors to USB 3–4, so route those on the desk.</p>
       <label style="margin-bottom:10px">Output <select id="devSel" style="flex:1">
         <option value="">Computer’s default output</option>
         ${devs.filter(d => d.deviceId !== 'default').map(d => `<option value="${esc(d.deviceId)}" ${d.deviceId === p.deviceId ? 'selected' : ''}>${esc(d.label || 'Output ' + d.deviceId.slice(0, 6))}</option>`).join('')}
