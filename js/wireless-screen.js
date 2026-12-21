@@ -55,7 +55,9 @@
   async function urlFor(id) {
     if (urls.has(id)) return urls.get(id);
     const r = await DB.get('media', id).catch(() => null); if (!r) return null;
-    const u = URL.createObjectURL(r.blob); urls.set(id, u); return u;
+    // Give the file its type again: iPhones won't play a video whose type is missing
+    const b = r.type && r.blob.type !== r.type ? new Blob([r.blob], { type: r.type }) : r.blob;
+    const u = URL.createObjectURL(b); urls.set(id, u); return u;
   }
   DB.keys('media').then(ks => ks.forEach(urlFor)).catch(() => { });
 
@@ -245,7 +247,18 @@
     boShown = smooth(boShown, f ? f.bo : 0, dt);
     return { output: { id: layout.output.id, name: layout.output.name, screen: 'wireless' }, boxes: out, blackout: boShown };
   }
-  window.PJ_SMOOTH = true;   // projector.js: keep videos in step gently (speed nudges) rather than by jumping
+  window.PJ_SMOOTH = true;
+  // Phones (iPhones in Low Power Mode, some Android browsers) may refuse to start a video
+  // until someone touches the screen. Then a big "Tap to start" shows; any tap starts them.
+  let playBlocked = false, mediaErr = '';
+  window.PJ_PLAYFAIL = e => { if (e && e.name === 'NotAllowedError' && !playBlocked) { playBlocked = true; uiSoon(); } };
+  window.PJ_PLAYED = () => { if (playBlocked) { playBlocked = false; uiSoon(); } };
+  window.PJ_MEDIAERR = (it, err) => {
+    const f = manifest.find(x => it.url && urls.get(x.id) === it.url);
+    mediaErr = 'This device can’t play ' + (f ? '“' + f.name + '”' : 'one of the pictures or videos') + (err?.code ? ' (error ' + err.code + ')' : '') + '. An H.264 .mp4 plays everywhere; try converting it to that.';
+    uiSoon();
+  };
+  function playAll() { document.querySelectorAll('video').forEach(v => { if (v.paused && v.dataset.want !== '0') v.play().then(window.PJ_PLAYED, () => { }); }); }   // projector.js: keep videos in step gently (speed nudges) rather than by jumping
   function draw() {
     const t = performance.now(), dt = (t - lastT) / 1000; lastT = t;
     try { window.PJ?.render(build(dt)); } catch (e) { console.warn(e); }
@@ -266,6 +279,9 @@
     <div class="btns"><button id="wlFull" class="go">Full screen</button><button id="wlHide">Hide this panel</button><button id="wlClear">Delete saved media</button></div>
     <p class="mute small">Keep this page open, plugged in, with the screen on. Tap anywhere to see this panel again. <span id="wlIos"></span></p></div>`;
   document.body.appendChild(panel);
+  const tap = document.createElement('button');
+  tap.id = 'wlTap'; tap.hidden = true; tap.textContent = 'Tap to start the pictures';
+  document.body.appendChild(tap);
   let hidden = false;
   const wake = { lock: null };
   async function keepAwake() { try { if (!wake.lock && navigator.wakeLock) { wake.lock = await navigator.wakeLock.request('screen'); wake.lock.addEventListener('release', () => { wake.lock = null; }); } } catch (e) { } }
@@ -283,7 +299,11 @@
     if (!confirm('Delete every picture and video saved on this device for Standby AV? They will be sent again.')) return;
     await DB.clear('media'); await DB.clear('parts'); urls.forEach(u => URL.revokeObjectURL(u)); urls.clear(); sendHave();
   };
-  document.addEventListener('click', e => { if (!panel.contains(e.target)) { hidden = !hidden; ui(); } });
+  document.addEventListener('click', e => {
+    if (playBlocked) { playBlocked = false; playAll(); ui(); return; }   // this tap starts the videos
+    if (!panel.contains(e.target)) { hidden = !hidden; ui(); }
+  });
+  panel.addEventListener('click', playAll);
   const onFs = () => { hidden = isFs(); send(Object.assign({ t: 'status' }, size())); hello(); ui(); };
   document.addEventListener('fullscreenchange', onFs); document.addEventListener('webkitfullscreenchange', onFs);
   let rs = 0; addEventListener('resize', () => { clearTimeout(rs); rs = setTimeout(() => { send(Object.assign({ t: 'status' }, size())); hello(); }, 300); });
@@ -314,6 +334,8 @@
     if (missing.size) warn.push('A cue is showing a picture or video that isn’t saved here yet, so it shows nothing.');
     if (DB.memOnly && !saveErr) warn.push('This browser won’t keep files, so pictures and videos are held only while this page is open. Keep it open: a reload copies them again.');
     if (saveErr) warn.push(saveErr);
+    if (mediaErr) warn.push(mediaErr);
+    $('#wlTap').hidden = !playBlocked;
     $('#wlWarn').hidden = !warn.length; $('#wlWarn').textContent = warn.join(' ');
     $('#wlFull').hidden = isFs();
   }
