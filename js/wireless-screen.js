@@ -36,8 +36,19 @@
         t.oncomplete = () => res(out); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
       });
     };
-    return { get: (s, k) => run(s, 'readonly', x => x.get(k)), put: (s, v) => run(s, 'readwrite', x => x.put(v)), del: (s, k) => run(s, 'readwrite', x => x.delete(k)),
-      keys: s => run(s, 'readonly', x => x.getAllKeys()), clear: s => run(s, 'readwrite', x => x.clear()) };
+    // Some browsers (iPhone Safari, private windows, a full phone) won't keep files. Then
+    // they're held in memory instead: they still play, but a reload copies them again.
+    const mem = { media: new Map(), parts: new Map() }, key = (s, v) => s === 'media' ? v.id : v.k;
+    let memOnly = new URLSearchParams(location.search).has('nosave');   // &nosave=1 tests this
+    const idb = (fn, fallback) => memOnly ? Promise.resolve(fallback()) : fn().catch(() => { memOnly = true; ui(); return fallback(); });
+    return {
+      get memOnly() { return memOnly; },
+      get: (s, k) => mem[s].has(k) ? Promise.resolve(mem[s].get(k)) : idb(() => run(s, 'readonly', x => x.get(k)), () => undefined),
+      put: (s, v) => idb(() => run(s, 'readwrite', x => x.put(v)), () => { mem[s].set(key(s, v), v); }),
+      del: (s, k) => { mem[s].delete(k); return idb(() => run(s, 'readwrite', x => x.delete(k)), () => undefined); },
+      keys: s => idb(() => run(s, 'readonly', x => x.getAllKeys()), () => []).then(ks => [...new Set([...(ks || []), ...mem[s].keys()])]),
+      clear: s => { mem[s].clear(); return idb(() => run(s, 'readwrite', x => x.clear()), () => undefined); }
+    };
   })();
 
   const urls = new Map();         // media id -> object URL
@@ -186,7 +197,7 @@
         if (ok) send({ t: 'done', id: r.id, size: r.size }); else send({ t: 'fail', id: r.id, why: 'the file arrived damaged' });
         progress = null; ui();
       }
-    }).catch(e => { saveErr = 'Can’t save media on this device (' + (e?.name || e) + '). It may be out of space.'; send({ t: 'fail', id: r.id, why: saveErr }); progress = null; ui(); });
+    }).catch(e => { saveErr = 'Can’t hold pictures and videos on this device (' + (e?.name || e?.message || 'no reason given') + '). It may be out of space or memory.'; send({ t: 'fail', id: r.id, why: saveErr }); progress = null; ui(); });
   }
 
   /** Puts a file's saved pieces together, checks it, and keeps it as one file. */
@@ -295,12 +306,13 @@
     $('#wlRtc').textContent = rtc === 'connected' ? 'Direct link: connected' : rtc === 'failed' ? 'Direct link: failed' : rtc === 'lost' ? 'Direct link lost: trying again…'
       : rtc === 'connecting' ? 'Direct link: connecting…' : 'Direct link: waiting';
     const need = manifest.length, ready = manifest.filter(f => urls.has(f.id)).length;
-    $('#wlMedia').textContent = rtc !== 'connected' && !need ? '' : need ? `Pictures and videos: ${ready} of ${need} saved here` + (progress ? ` · receiving ${progress.name}` : '') : 'No pictures or videos needed';
+    $('#wlMedia').textContent = rtc !== 'connected' && !need ? '' : need ? `Pictures and videos: ${ready} of ${need} ${DB.memOnly ? 'ready (not saved)' : 'saved here'}` + (progress ? ` · receiving ${progress.name}` : '') : 'No pictures or videos needed';
     const pr = $('#wlProg');
     pr.hidden = !progress; if (progress) pr.value = progress.size ? progress.bytes / progress.size : 0;
     const warn = [];
     if (rtc === 'failed' || slow) warn.push('This screen can’t connect directly to the Standby AV computer: the network is blocking device-to-device traffic (common on school Wi‑Fi). Put both on the booth router or a phone hotspot. Text, colour and spotlight cues still show; pictures and videos can’t be sent until then.');
     if (missing.size) warn.push('A cue is showing a picture or video that isn’t saved here yet, so it shows nothing.');
+    if (DB.memOnly && !saveErr) warn.push('This browser won’t keep files, so pictures and videos are held only while this page is open. Keep it open: a reload copies them again.');
     if (saveErr) warn.push(saveErr);
     $('#wlWarn').hidden = !warn.length; $('#wlWarn').textContent = warn.join(' ');
     $('#wlFull').hidden = isFs();
