@@ -258,13 +258,13 @@
   const panel = document.createElement('div');
   panel.id = 'wl';
   panel.innerHTML = `<div class="wlbox">
-    <h1>Standby AV <span id="wlName"></span></h1><div id="wlShow" class="dim"></div>
+    <h1>Standby AV <span id="wlName"></span></h1><div id="wlShow" class="mute"></div>
     <div class="ln"><i class="dot" id="wlD1"></i><span id="wlRelay"></span></div>
     <div class="ln"><i class="dot" id="wlD2"></i><span id="wlRtc"></span></div>
     <div class="ln" id="wlMedia"></div><progress id="wlProg" max="1" hidden></progress>
     <p id="wlWarn" class="warn" hidden></p>
     <div class="btns"><button id="wlFull" class="go">Full screen</button><button id="wlHide">Hide this panel</button><button id="wlClear">Delete saved media</button></div>
-    <p class="dim small">Keep this page open, plugged in, with the screen on. Tap anywhere to see this panel again. <span id="wlIos"></span></p></div>`;
+    <p class="mute small">Keep this page open, plugged in, with the screen on. Tap anywhere to see this panel again. <span id="wlIos"></span></p></div>`;
   document.body.appendChild(panel);
   let hidden = false;
   const wake = { lock: null };
