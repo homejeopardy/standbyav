@@ -1,7 +1,7 @@
 # Standby AV protocols
 
 How Standby AV talks to phones, crew cue-light phones and wireless projector screens.
-Anything that speaks these (for example the Prompt Corner Mac app) can take either side.
+Anything that speaks these (for example the Standby AV Mac app) can take either side.
 
 Contents: [The relay](#1-the-relay) · [Phone remote](#2-phone-remote) ·
 [Wireless projectors](#3-wireless-projectors) · [Limits and numbers](#4-limits-and-numbers)
