@@ -39,7 +39,6 @@
     return { get: (s, k) => run(s, 'readonly', x => x.get(k)), put: (s, v) => run(s, 'readwrite', x => x.put(v)), del: (s, k) => run(s, 'readwrite', x => x.delete(k)),
       keys: s => run(s, 'readonly', x => x.getAllKeys()), clear: s => run(s, 'readwrite', x => x.clear()) };
   })();
-  navigator.storage?.persist?.().catch(() => { });
 
   const urls = new Map();         // media id -> object URL
   async function urlFor(id) {
