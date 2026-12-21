@@ -26,6 +26,15 @@ const Mapping = (() => {
   };
   $('#openAllBtn').onclick = () => Projection.openAll();
   Projection.onChange(() => { if (dlg.open) renderSide(); });
+  // A wireless screen's size is the projector's size: the editor takes its shape when one connects
+  Wireless.onChange(() => {
+    if (!dlg.open) return;
+    renderSide();
+    const sf = box(), o = outOf(sf), cv = $('#canvas');
+    if (!o || o.screen !== 'wireless' || !cv) return;
+    const [w, h] = Projection.outputSize(o), ar = `${w} / ${h}`;
+    if (cv.style.aspectRatio !== ar) { cv.style.aspectRatio = ar; drawHandles(); }
+  });
 
   function addBox(outputId) {
     UI.snapshot();
@@ -41,7 +50,7 @@ const Mapping = (() => {
       <div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap"><button id="addOut">+ Projector</button></div>
       ${Projection.supported ? (Projection.hasScreenAccess ? '' : '<p style="margin-top:12px">To use projectors, let Chrome see your screens.</p><button id="findScreens" class="on">Find projectors</button>')
         : '<p class="warn" style="margin-top:12px">This browser can’t place windows on projectors. Use Google Chrome.</p>'}
-      <p class="muted" style="margin-top:12px;font-size:12.5px">A <b>projector</b> is one window on one screen. A <b>box</b> is an area of its picture with its own corners, so one projector can show different things in different places. Video cues choose a box.</p></div>
+      <p class="muted" style="margin-top:12px;font-size:12.5px">A <b>projector</b> is one window on one screen, or a <b>wireless</b> screen: a phone, tablet or another computer that opens a link. A <b>box</b> is an area of its picture with its own corners, so one projector can show different things in different places. Video cues choose a box.</p></div>
       <div class="editor" id="editor"></div></div>`;
     renderSide();
     renderEditor();
@@ -77,14 +86,17 @@ const Mapping = (() => {
     if (!sf || !o) { ed.innerHTML = '<p>No boxes.</p>'; return; }
     const screens = Projection.screens().filter(s => !s.isPrimary);
     const opts = [['window', 'Test window (on this screen)']].concat(screens.map(s => [s.label, s.label + ` (${s.width}×${s.height})`]));
-    if (o.screen !== 'window' && !opts.some(x => x[0] === o.screen)) opts.push([o.screen, o.screen + ' (not connected)']);
+    opts.push(['wireless', 'Wireless (phone, tablet or another computer)']);
+    if (!opts.some(x => x[0] === o.screen)) opts.push([o.screen, o.screen + ' (not connected)']);
+    const wl = o.screen === 'wireless';
     const [ow, oh] = Projection.outputSize(o);
     const others = Projection.boxesOn(o.id).length - 1;
     ed.innerHTML = `
       <div class="etools"><label>Projector <input id="outName" value="${esc(o.name)}" style="width:140px"></label>
         <label>Screen <select id="outScreen">${opts.map(([v, l]) => `<option value="${esc(v)}" ${v === o.screen ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
-        <button id="openBtn" class="on">${Projection.isOpen(o.id) ? 'Close window' : 'Open window'}</button>
+        <button id="openBtn" class="on" ${wl ? 'hidden' : ''}>${Projection.isOpen(o.id) ? 'Close window' : 'Open window'}</button>
         <span class="muted" id="outStatus2">${esc(Projection.status(o))}</span></div>
+      ${wl ? Wireless.linkHtml(o) : ''}
       <div class="etools" style="border-top:1px solid var(--line);padding-top:10px"><label>Box <input id="sfName" value="${esc(sf.name)}" style="width:140px"></label>
         <label><input type="checkbox" id="sfGrid" ${Projection.gridOn(sf.id) ? 'checked' : ''}> Test grid on the projector</label>
         <label>Brightness <input type="range" id="sfBright" min="0" max="1" step="0.01" value="${sf.brightness}"><span class="val" id="sfBrightV">${Math.round(sf.brightness * 100)}%</span></label></div>
@@ -97,6 +109,7 @@ const Mapping = (() => {
       <p class="muted" style="font-size:12.5px">Drag the numbered corners of <b>${esc(sf.name)}</b> onto the part of the set it should cover.${others ? ' Dashed outlines are the other boxes on this projector: click one to edit it.' : ' Use <b>+ Box</b> to put a second picture somewhere else on this projector.'} Click a corner or mask point, then use the arrow keys for 1-pixel moves (Shift for 10). Red shapes are masks: black over everything on this projector.</p>
       <p class="warn" id="crossWarn" hidden>The corners are crossed, so this box can’t be pinned. Move them back into a four-sided shape.</p>`;
     Projection.previewOutput($('#canvas iframe'), o.id, { grid: true });
+    if (wl) Wireless.wireLink(o, () => { renderEditor(); renderSide(); });
     drawHandles();
     $('#outName').onfocus = $('#sfName').onfocus = () => UI.snapshot();
     $('#outName').oninput = e => { o.name = e.target.value; UI.changed(false); renderSide(); };

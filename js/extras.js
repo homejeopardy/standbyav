@@ -104,6 +104,7 @@ const Extras = (() => {
     // projectors
     const outs = s.settings.outputs.filter(o => usedSurfaces(s).has(o.id));
     for (const o of outs) {
+      if (o.screen === 'wireless' && typeof Wireless !== 'undefined') { const [lv, ti, de] = Wireless.check(o); add(lv, ti, de, lv === 'ok' ? null : { label: 'Projection…', fn: () => { $('#checkDlg').close(); $('#projBtn').click(); } }); continue; }
       if (Projection.isOpen(o.id)) add('ok', `${o.name} is open`, Projection.status(o));
       else add('bad', `${o.name} isn’t open`, 'Cues show pictures on it.', { label: 'Open it', fn: () => Projection.open(o) });
     }

@@ -4,42 +4,89 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="theme-color" content="#1E1E1E">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#161616">
 <title>Standby AV Remote</title>
 <style>
-:root{--bg:#1E1E1E;--panel:#2A2A2A;--line:#3A3A3A;--ink:#EDEDED;--dim:#9A9A9A;--go:#3FC25E;--standby:#F2B43C;--red:#D9534F}
+:root{--bg:#161616;--panel:#242424;--panel2:#1D1D1D;--line:#383838;--ink:#EDEDED;--dim:#9A9A9A;--go:#3FC25E;--standby:#F2B43C;--red:#D9534F;--blue:#8CB4E8}
 *{box-sizing:border-box}
-html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.3 system-ui,-apple-system,"Helvetica Neue",sans-serif;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
-body{display:flex;flex-direction:column;padding:max(12px,env(safe-area-inset-top)) 14px max(14px,env(safe-area-inset-bottom))}
-button{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;touch-action:manipulation}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.3 system-ui,-apple-system,"Helvetica Neue",sans-serif;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}
+body{display:flex;flex-direction:column;padding:max(10px,env(safe-area-inset-top)) 12px max(10px,env(safe-area-inset-bottom))}
+button{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;touch-action:manipulation;min-height:48px}
 button:active{filter:brightness(1.4)}
 button:disabled{opacity:.35}
 #join{margin:auto;width:100%;max-width:360px;display:flex;flex-direction:column;gap:12px;text-align:center}
 #join h1{margin:0 0 4px;font-size:24px}
-#join input{font:700 26px system-ui;letter-spacing:.15em;text-align:center;text-transform:uppercase;padding:12px;border-radius:12px;border:1px solid var(--line);background:#111;color:var(--ink)}
-#app{display:none;flex:1;flex-direction:column;gap:10px;min-height:0}
-.top{display:flex;justify-content:space-between;align-items:center;font-size:13px;color:var(--dim)}
-.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--red);margin-right:6px}
+#join input{font:700 26px system-ui;letter-spacing:.15em;text-align:center;text-transform:uppercase;padding:12px;border-radius:12px;border:1px solid var(--line);background:#0E0E0E;color:var(--ink)}
+#app{display:none;flex:1;flex-direction:column;gap:8px;min-height:0}
+.top{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;color:var(--dim)}
+.top #status{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--red);margin-right:6px;flex:none}
 .dot.ok{background:var(--go)}
-.sb{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+.sb{background:var(--panel);border:1px solid var(--line);border-left:6px solid var(--standby);border-radius:14px;padding:10px 12px}
+.sb .lab{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .sb small{color:var(--dim);font-size:11px;letter-spacing:.08em;font-weight:700}
-.sb .n{font-size:24px;font-weight:700;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sb .n b{color:var(--standby);margin-right:8px}
-.sb .notes{color:#E8D49A;font-size:15px;margin-top:6px;white-space:pre-wrap;max-height:4.2em;overflow:hidden}
-.sb .nx{color:var(--dim);font-size:13px;margin-top:6px}
-#go{flex:1;min-height:150px;font-size:64px;font-weight:800;color:var(--go);background:#141414;border:3px solid var(--go);border-radius:22px}
-.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.row3{grid-template-columns:1fr 1fr 1fr}
-#panic{background:#5A2120;border-color:#8A3330;color:#FFD9D6;font-weight:700}
-#playing{display:flex;flex-direction:column;gap:6px;max-height:28vh;overflow:auto}
-.pl{background:#242424;border-radius:10px;padding:8px 10px;font-size:14px}
-.pl .t{display:flex;justify-content:space-between;gap:8px}
+.sb .n{font-size:26px;font-weight:750;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sb .n b{color:var(--standby);margin-right:10px}
+.sb .notes{color:#E8D49A;font-size:16px;margin-top:4px;white-space:pre-wrap;max-height:4em;overflow:auto}
+.sb .nx{color:var(--dim);font-size:14px;margin-top:6px;display:flex;justify-content:space-between;gap:8px}
+.sb .nx span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#auto{color:var(--go);font-weight:700;white-space:nowrap}
+#go{min-height:112px;height:16vh;max-height:150px;font-size:60px;font-weight:850;letter-spacing:.04em;color:var(--go);background:#0F0F0F;border:3px solid var(--go);border-radius:22px;flex:none}
+#go.hit{background:#14361D}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:8px;flex:none}
+.row3{grid-template-columns:1fr 1.2fr 1fr}
+#pause.on{border-color:var(--standby);color:var(--standby)}
+#panic{position:relative;overflow:hidden;background:#4A1C1B;border-color:#8A3330;color:#FFD9D6;font-weight:700}
+#panic i{position:absolute;left:0;top:0;bottom:0;width:0;background:#B23A35;transition:none;pointer-events:none}
+#panic span{position:relative}
+#panic.holding i{width:100%;transition:width .5s linear}
+@media (prefers-reduced-motion: reduce){#panic.holding i{transition:none;width:0}#panic.holding{background:#7A2622}}
+.tabs{display:grid;grid-template-columns:1fr 1fr;gap:0;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:3px;flex:none}
+.tabs button{border:0;background:transparent;min-height:40px;padding:8px;border-radius:9px;font-weight:600;color:var(--dim)}
+.tabs button.on{background:#333;color:var(--ink)}
+.tabs .badge{display:inline-block;min-width:22px;padding:1px 6px;margin-left:6px;border-radius:10px;background:var(--go);color:#0B2914;font-size:13px}
+.tabs .badge:empty{display:none}
+.panel{flex:1;min-height:120px;overflow:auto;-webkit-overflow-scrolling:touch;background:var(--panel2);border:1px solid var(--line);border-radius:12px;position:relative}
+.lists{display:flex;gap:6px;padding:8px;overflow-x:auto;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--panel2);z-index:2}
+.lists button{min-height:36px;padding:6px 12px;border-radius:18px;white-space:nowrap;font-size:14px}
+.lists button.on{border-color:var(--blue);color:var(--blue)}
+.lists button.live::after{content:" ●";color:var(--standby)}
+.cue{display:flex;align-items:center;gap:8px;min-height:50px;padding:6px 10px 6px 0;border-bottom:1px solid #2A2A2A;position:relative}
+.cue .bar{align-self:stretch;width:6px;flex:none;border-radius:0 3px 3px 0}
+.cue .tg{width:34px;height:38px;flex:none;display:grid;place-items:center;color:var(--dim);font-size:15px;border-radius:8px}
+.cue .num{min-width:42px;font-weight:700;color:#CFCFCF;text-align:right;flex:none;font-variant-numeric:tabular-nums}
+.cue .ttl{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:16px}
+.cue .len{color:var(--dim);font-size:13px;flex:none;font-variant-numeric:tabular-nums}
+.cue .k{color:var(--dim);font-size:12px;flex:none;width:18px;text-align:center}
+.cue.child .ttl{color:#CFCFCF}
+.cue.x{opacity:.45}
+.cue.sb{background:#3A2E12;box-shadow:inset 0 0 0 2px var(--standby)}
+.cue.sb .num{color:var(--standby)}
+.cue.run{background:#173020}
+.cue.run .len{color:var(--go)}
+.cue.sel{box-shadow:inset 0 0 0 3px var(--blue);background:#1E2B3A}
+.cue.tint{background:color-mix(in srgb,var(--tint) 16%,transparent)}
+.cue.tint.sb{background:#3A2E12}
+.after{color:var(--dim);font-size:12px;padding-left:2px}
+.pick{position:sticky;bottom:0;display:flex;gap:8px;align-items:center;padding:8px;background:#1E2B3A;border-top:2px solid var(--blue);z-index:3}
+.pick .pt{flex:1;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pick #pickGo{background:var(--standby);color:#2A1E00;font-weight:800;border:0;padding:12px 16px}
+.pick #pickX{min-width:48px}
+.pl{display:flex;gap:8px;align-items:center;padding:10px;border-bottom:1px solid #2A2A2A}
+.pl .bar{width:6px;align-self:stretch;border-radius:3px;flex:none}
+.pl .mid{flex:1;min-width:0}
+.pl .t{display:flex;justify-content:space-between;gap:8px;font-size:16px}
 .pl .t span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pl .bar{height:5px;background:#333;border-radius:3px;margin-top:6px;overflow:hidden}
-.pl .bar i{display:block;height:100%;background:var(--go)}
-.pl.paused .bar i{background:var(--standby)}
-.empty{color:var(--dim);font-size:14px;text-align:center;padding:6px}
+.pl .t span:last-child{font-variant-numeric:tabular-nums;color:var(--dim)}
+.pl .prog{height:8px;background:#333;border-radius:4px;margin-top:8px;overflow:hidden}
+.pl .prog i{display:block;height:100%;background:var(--go)}
+.pl.paused .prog i{background:var(--standby)}
+.pl.stopping .prog i{background:var(--red)}
+.pl button{min-width:56px;min-height:52px;font-size:20px;padding:6px}
+.empty{color:var(--dim);font-size:15px;text-align:center;padding:24px 12px}
 .view{color:var(--dim);font-size:13px;text-align:center}
+#viewOnly{background:#2B2620;color:#E8D49A;border-radius:10px;padding:6px}
 </style>
 </head>
 <body>
@@ -50,64 +97,193 @@ button:disabled{opacity:.35}
   <button id="joinBtn" style="background:var(--go);color:#0B2914;font-weight:700;border:0">Join</button>
 </div>
 <div id="app">
-  <div class="top"><span><span class="dot" id="dot"></span><span id="status">Connecting…</span></span><button id="leave" style="padding:6px 10px;font-size:13px">Leave</button></div>
-  <div class="sb"><small>STANDING BY</small><div class="n" id="sbName">—</div><div class="notes" id="sbNotes"></div><div class="nx" id="next"></div></div>
+  <div class="top"><span style="display:flex;align-items:center;min-width:0"><span class="dot" id="dot"></span><span id="status">Connecting…</span></span><button id="leave" style="padding:4px 10px;font-size:13px;min-height:32px">Leave</button></div>
+  <div class="sb"><div class="lab"><small>STANDING BY</small><small id="listName"></small></div><div class="n" id="sbName">—</div><div class="notes" id="sbNotes"></div><div class="nx"><span id="next"></span><span id="auto"></span></div></div>
   <button id="go">GO</button>
   <div class="row row3"><button id="prev">◀ Back</button><button id="pause">Pause all</button><button id="nextBtn">Next ▶</button></div>
-  <div class="row"><button id="fadeAll">Fade out all</button><button id="panic">Panic</button></div>
+  <div class="row"><button id="fadeAll">Fade out all</button><button id="panic"><i></i><span>Panic (hold)</span></button></div>
   <div class="view" id="viewOnly" hidden>This computer allows watching only: the buttons are off.</div>
-  <div id="playing"></div>
+  <div class="tabs"><button id="tabCues" class="on">Cue list</button><button id="tabPlay">Playing<span class="badge" id="nPlay"></span></button></div>
+  <div class="panel" id="panel"></div>
 </div>
-<script src="js/relay.js?v=1"></script>
+<script src="js/relay.js?v=2"></script>
 <script>
 'use strict';
+/* The phone remote. Messages: docs/protocols.md, "Phone remote". */
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const clean = s => String(s || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 8);
 const phone = localStorage.getItem('sav-phone') || Math.random().toString(36).slice(2, 10);
 localStorage.setItem('sav-phone', phone);
+const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+const KIND = { sound: ['♪', '#6F9BC4'], video: ['▶', '#C2569C'], group: ['▣', '#7FA889'], fade: ['↘', '#5BB0B5'], wait: ['⧗', '#8E8C86'], memo: ['✎', '#8E8C86'],
+  mic: ['◎', '#5F86C9'], midi: ['⌁', '#D9A441'], midifile: ['♫', '#D9A441'], script: ['{}', '#B0B07A'], start: ['▷', '#9B86C9'], stop: ['◻', '#9B86C9'],
+  pause: ['❙❙', '#9B86C9'], devamp: ['↷', '#9B86C9'], goto: ['➔', '#9B86C9'], arm: ['◉', '#9B86C9'] };
+const colourOf = r => r.c || (KIND[r.k] || [, '#888'])[1];
+
 let link = null, last = null, lastAt = 0, wake = null;
+let cues = [], cueSig = '', lists = [], parts = null;   // the cue list, put together from its parts
+let tab = 'cues', viewLi = null, picked = null, openGroups = new Set(), lastSb = null, touchedAt = 0;
 
 function fmt(s) { if (s == null) return ''; s = Math.max(0, s); const m = Math.floor(s / 60); return m + ':' + String(Math.floor(s % 60)).padStart(2, '0'); }
+const lenText = l => l == null ? '' : typeof l === 'number' ? (l < 60 ? (l % 1 ? l.toFixed(1) : l) + 's' : fmt(l)) : l;
 
 function join(room) {
   room = clean(room); if (room.length < 4) return;
   localStorage.setItem('sav-remote-room', room);
   history.replaceState(null, '', location.pathname);
   $('#join').style.display = 'none'; $('#app').style.display = 'flex';
-  link = Relay.join(room, (type, m) => { if (type === 'state') { last = m; lastAt = Date.now(); draw(); } }, ok => { link && ok && link.send('hello', { phone }); status(); });
-  setInterval(() => { if (link?.connected) link.send('hello', { phone }); }, 5000);
+  link = Relay.join(room, onMessage, ok => { if (link && ok) hello(); status(); }, { subs: ['state', 'cues'] });
+  setInterval(() => { if (link?.connected) hello(); }, 5000);
   setInterval(status, 1000);
-  navigator.wakeLock?.request('screen').then(w => wake = w).catch(() => { });
+  setInterval(tickLive, 200);
+  keepAwake();
+  draw();
 }
+const hello = () => link.send('hello', { phone, sig: cueSig });
+function keepAwake() { navigator.wakeLock?.request('screen').then(w => wake = w).catch(() => { }); }
+
+function onMessage(type, m) {
+  if (type === 'state') {
+    last = m; lastAt = Date.now();
+    if (m.sig && m.sig !== cueSig && (!parts || parts.sig !== m.sig) && Date.now() - (onMessage.asked || 0) > 3000) { onMessage.asked = Date.now(); link.send('cmd', { action: 'cues', phone }); }
+    draw();
+  } else if (type === 'cues') {
+    if (m.sig === cueSig) return;
+    if (!parts || parts.sig !== m.sig) parts = { sig: m.sig, of: m.of, got: new Map(), lists: m.lists };
+    parts.got.set(m.part, m.cues);
+    if (parts.got.size === parts.of) {
+      cues = []; for (let i = 0; i < parts.of; i++) cues.push(...parts.got.get(i));
+      cueSig = parts.sig; lists = parts.lists || []; parts = null;
+      if (picked && !cues.some(c => c.i === picked)) picked = null;
+      drawPanel();
+    }
+  }
+}
+
 function status() {
   const fresh = Date.now() - lastAt < 6000;
   $('#dot').className = 'dot' + (link?.connected && fresh ? ' ok' : '');
-  $('#status').textContent = !link?.connected ? 'Connecting to the relay…' : !fresh ? 'Waiting for Standby AV (is the remote on there?)' : (last?.show || 'Connected') + (last?.list ? ' · ' + last.list : '');
+  $('#status').textContent = !link?.connected ? 'Connecting to the relay…' : !fresh ? 'Waiting for Standby AV (is the remote on there?)' : (last?.show || 'Connected');
 }
+
 function draw() {
-  const s = last; if (!s) return;
-  if (!s.open) { $('#sbName').textContent = 'No show open'; return; }
-  $('#sbName').innerHTML = s.standby ? `<b>${esc(s.standby.num)}</b>${esc(s.standby.title)}` : 'End of the cue list';
-  $('#sbNotes').textContent = s.standby?.notes || '';
-  $('#next').textContent = s.next ? 'Next: ' + (s.next.num ? s.next.num + ' ' : '') + s.next.title : '';
+  const s = last;
+  if (!s) { $('#sbName').textContent = 'Waiting for Standby AV…'; drawPanel(); return; }
+  if (!s.open) { $('#sbName').textContent = 'No show open'; $('#sbNotes').textContent = ''; $('#next').textContent = ''; }
+  else {
+    $('#sbName').innerHTML = s.standby ? `<b>${esc(s.standby.num)}</b>${esc(s.standby.title)}` : 'End of the cue list';
+    $('#sbNotes').textContent = s.standby?.notes || '';
+    $('#next').textContent = s.next ? 'Next: ' + (s.next.num ? s.next.num + ' ' : '') + s.next.title : '';
+  }
+  $('#listName').textContent = s.list || '';
   $('#pause').textContent = s.paused ? 'Carry on' : 'Pause all';
-  $('#viewOnly').hidden = s.control !== false;
-  for (const b of ['#go', '#prev', '#pause', '#nextBtn', '#fadeAll', '#panic']) $(b).disabled = s.control === false;
-  $('#playing').innerHTML = s.playing.length ? s.playing.map(p => `<div class="pl ${p.paused ? 'paused' : ''}"><div class="t"><span>${esc(p.num)} ${esc(p.title)}</span><span>${p.delay ? 'waiting' : p.paused ? 'paused' : p.tot ? '−' + fmt(p.tot - p.el) : fmt(p.el)}</span></div>${p.tot ? `<div class="bar"><i style="width:${Math.min(100, p.el / p.tot * 100).toFixed(1)}%"></i></div>` : ''}</div>`).join('') : '<div class="empty">Nothing playing</div>';
+  $('#pause').classList.toggle('on', !!s.paused);
+  const view = s.control === false;
+  $('#viewOnly').hidden = !view;
+  for (const b of ['#go', '#prev', '#pause', '#nextBtn', '#fadeAll', '#panic']) $(b).disabled = view;
+  if (view) picked = null;
+  $('#nPlay').textContent = s.playing?.length || '';
+  // Follow the standby in the list, unless the operator is scrolling it
+  const sb = s.standby?.id || null;
+  if (sb !== lastSb) { lastSb = sb; if (viewLi == null || viewLi === s.li) { drawPanel(); if (Date.now() - touchedAt > 4000) reveal(sb); return; } }
+  drawPanel(false);
 }
-const cmd = action => { if (!link) return; link.send('cmd', { action, phone }); navigator.vibrate?.(15); };
-$('#go').onclick = () => cmd('go');
+
+/* Things that count down between messages: the auto-follow and the playing bars. */
+function tickLive() {
+  const s = last; if (!s) return;
+  const d = (Date.now() - lastAt) / 1000;
+  $('#auto').textContent = s.auto != null ? 'Auto in ' + Math.max(0, s.auto - d).toFixed(1) + ' s' : '';
+  if (tab === 'play') for (const el of document.querySelectorAll('.pl[data-iid]')) {
+    const p = s.playing.find(x => x.iid === el.dataset.iid); if (!p) continue;
+    const e = p.el + (p.paused || p.delay ? 0 : d);
+    el.querySelector('[data-time]').textContent = p.delay ? 'waiting' : p.paused ? 'paused' : p.stopping ? 'stopping' : p.tot ? '−' + fmt(p.tot - e) : fmt(e);
+    const bar = el.querySelector('.prog i'); if (bar && p.tot) bar.style.width = Math.min(100, e / p.tot * 100).toFixed(1) + '%';
+  }
+}
+
+let panelSig = '';
+/** Redraws the list or the playing cues only when something on them changed, so a tap is never lost to a redraw. */
+function drawPanel(force = true) {
+  const s0 = last || {};
+  const sig = JSON.stringify([tab, cueSig, viewLi, picked, [...openGroups], s0.li, s0.control, s0.standby?.id, (s0.playing || []).map(p => [p.iid, p.id, p.paused, p.stopping, p.delay, !!p.tot])]);
+  if (!force && sig === panelSig) return;
+  panelSig = sig;
+  const P = $('#panel'), keep = P.scrollTop;
+  if (tab === 'play') { P.innerHTML = playingHtml(); P.scrollTop = keep; tickLive(); return; }
+  if (!cues.length) { P.innerHTML = `<div class="empty">${last?.open === false ? 'No show open' : 'Loading the cue list…'}</div>`; return; }
+  const s = last || {}, li = viewLi ?? s.li ?? 0;
+  const running = new Set((s.playing || []).map(p => p.id)), sb = s.standby?.id;
+  let h = '';
+  if (lists.length > 1) h += `<div class="lists">${lists.map((n, i) => `<button data-li="${i}" class="${i === li ? 'on' : ''} ${i === s.li ? 'live' : ''}">${esc(n)}</button>`).join('')}</div>`;
+  let hideBelow = Infinity;
+  for (const c of cues) {
+    if (c.l !== li) continue;
+    if (c.d > hideBelow) continue;
+    hideBelow = Infinity;
+    if (c.g && !openGroups.has(c.i)) hideBelow = c.d;
+    const cls = ['cue', c.d ? 'child' : '', c.i === sb ? 'sb' : '', running.has(c.i) ? 'run' : '', c.i === picked ? 'sel' : '', c.x ? 'x' : '', c.c ? 'tint' : ''].join(' ');
+    h += `<div class="${cls}" data-id="${c.i}"${c.c ? ` style="--tint:${esc(c.c)}"` : ''}><span class="bar" style="background:${esc(colourOf(c))}"></span>`
+      + `<span style="width:${c.d * 16}px;flex:none"></span>`
+      + (c.g ? `<span class="tg" data-tg="${c.i}">${openGroups.has(c.i) ? '▾' : '▸'}</span>` : '')
+      + `<span class="num">${esc(c.n)}</span><span class="k">${(KIND[c.k] || ['·'])[0]}</span><span class="ttl">${c.f ? '⚑ ' : ''}${esc(c.t)}${c.a ? `<span class="after">${c.a === 'auto' ? ' ↓' : ' ⤓'}</span>` : ''}</span><span class="len">${esc(lenText(c.len))}</span></div>`;
+  }
+  if (picked && last?.control !== false) {
+    const c = cues.find(x => x.i === picked);
+    if (c) h += `<div class="pick"><span class="pt">${c.d ? 'Its group: ' : ''}<b>${esc(c.n)}</b> ${esc(c.t)}</span><button id="pickGo">Stand by</button><button id="pickX" aria-label="Cancel">✕</button></div>`;
+  }
+  P.innerHTML = h; P.scrollTop = keep;
+}
+
+function playingHtml() {
+  const pl = last?.playing || [];
+  if (!pl.length) return '<div class="empty">Nothing playing</div>';
+  const off = last.control === false ? 'disabled' : '';
+  return pl.map(p => `<div class="pl ${p.paused ? 'paused' : ''} ${p.stopping ? 'stopping' : ''}" data-iid="${esc(p.iid)}"><span class="bar" style="background:${esc(colourOf({ c: p.c, k: p.k }))}"></span>
+    <div class="mid"><div class="t"><span><b>${esc(p.num)}</b> ${esc(p.title)}</span><span data-time></span></div>${p.tot ? '<div class="prog"><i></i></div>' : ''}</div>
+    <button data-pp="${esc(p.iid)}" ${off} aria-label="${p.paused ? 'Carry on' : 'Pause'}">${p.paused ? '▶' : '❙❙'}</button><button data-stop="${esc(p.iid)}" ${off} aria-label="Stop">■</button></div>`).join('');
+}
+
+/** Scrolls a cue into the middle of the list. */
+function reveal(id) {
+  const el = id && document.querySelector(`.cue[data-id="${CSS.escape(id)}"]`); if (!el) return;
+  el.scrollIntoView({ block: 'center', behavior: reduce.matches ? 'auto' : 'smooth' });
+}
+
+const cmd = (action, extra) => { if (!link) return; link.send('cmd', Object.assign({ action, phone }, extra)); navigator.vibrate?.(15); };
+$('#go').onclick = () => { cmd('go'); $('#go').classList.add('hit'); setTimeout(() => $('#go').classList.remove('hit'), 180); };
 $('#prev').onclick = () => cmd('prev');
 $('#nextBtn').onclick = () => cmd('next');
-$('#pause').onclick = () => cmd('pause');
+$('#pause').onclick = () => cmd(last?.paused ? 'resumeAll' : 'pauseAll');
 $('#fadeAll').onclick = () => cmd('fadeAll');
-let panicAt = 0;
-$('#panic').onclick = () => { cmd('panic'); panicAt = Date.now(); };
+// Panic: hold for half a second, so a stray tap doesn't stop the show
+let panicT = null;
+const panicOff = () => { clearTimeout(panicT); panicT = null; $('#panic').classList.remove('holding'); $('#panic span').textContent = 'Panic (hold)'; };
+$('#panic').addEventListener('pointerdown', e => {
+  if ($('#panic').disabled) return;
+  e.preventDefault(); $('#panic').classList.add('holding'); $('#panic span').textContent = 'Keep holding…';
+  panicT = setTimeout(() => { cmd('panic'); navigator.vibrate?.([30, 40, 30]); panicOff(); $('#panic span').textContent = 'Panic sent'; setTimeout(panicOff, 1200); }, 500);
+});
+for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) $('#panic').addEventListener(ev, () => { if (panicT) panicOff(); });
+$('#panic').oncontextmenu = e => e.preventDefault();
+
+$('#tabCues').onclick = () => { tab = 'cues'; $('#tabCues').classList.add('on'); $('#tabPlay').classList.remove('on'); drawPanel(); reveal(last?.standby?.id); };
+$('#tabPlay').onclick = () => { tab = 'play'; $('#tabPlay').classList.add('on'); $('#tabCues').classList.remove('on'); picked = null; drawPanel(); };
+$('#panel').addEventListener('scroll', () => { touchedAt = Date.now(); }, { passive: true });
+$('#panel').onclick = e => {
+  const lb = e.target.closest('[data-li]'); if (lb) { viewLi = +lb.dataset.li === last?.li ? null : +lb.dataset.li; picked = null; drawPanel(); return; }
+  const tg = e.target.closest('[data-tg]'); if (tg) { const id = tg.dataset.tg; openGroups.has(id) ? openGroups.delete(id) : openGroups.add(id); drawPanel(); return; }
+  if (e.target.closest('#pickGo')) { cmd('standby', { id: picked }); picked = null; viewLi = null; touchedAt = 0; drawPanel(); return; }
+  if (e.target.closest('#pickX')) { picked = null; drawPanel(); return; }
+  const pp = e.target.closest('[data-pp]'); if (pp) { const p = last?.playing.find(x => x.iid === pp.dataset.pp); cmd(p?.paused ? 'resumeCue' : 'pauseCue', { iid: pp.dataset.pp }); return; }
+  const st = e.target.closest('[data-stop]'); if (st) { cmd('stopCue', { iid: st.dataset.stop }); return; }
+  const row = e.target.closest('.cue'); if (row && last?.control !== false) { picked = picked === row.dataset.id ? null : row.dataset.id; touchedAt = Date.now(); drawPanel(); }
+};
 $('#leave').onclick = () => { localStorage.removeItem('sav-remote-room'); location.reload(); };
 $('#joinBtn').onclick = () => join($('#code').value);
 $('#code').onkeydown = e => { if (e.key === 'Enter') join($('#code').value); };
-document.addEventListener('visibilitychange', () => { if (!document.hidden && link) navigator.wakeLock?.request('screen').then(w => wake = w).catch(() => { }); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && link) { keepAwake(); hello(); } });
 const start = clean(new URLSearchParams(location.search).get('room')) || localStorage.getItem('sav-remote-room');
 if (start) join(start); else $('#code').focus();
 </script>

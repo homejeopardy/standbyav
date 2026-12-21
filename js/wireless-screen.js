@@ -1,0 +1,310 @@
+/* Standby AV: a wireless projector screen (projector.html?room=<ROOM>&p=<projector id>).
+   This device joins the relay room, says hello, and the Standby AV computer answers with the
+   projector's layout (boxes, corner pins, masks, soft edges) and what it shows. A direct WebRTC
+   link is then made for speed and for the media files, which are saved here (IndexedDB) so a
+   reload or a reconnect doesn't send them again. projector.js draws everything, exactly as in
+   a projector window on the main computer; the corner pins are fractions of this screen.
+   Protocol: docs/protocols.md ("Wireless projectors"). */
+'use strict';
+(() => {
+  const qs = new URLSearchParams(location.search);
+  const ROOM = String(qs.get('room') || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 8), PID = qs.get('p') || '';
+  if (!ROOM || !PID) return;
+  document.body.classList.add('wireless');
+
+  const ICE = [{ urls: 'stun:stun.l.google.com:19302' }];
+  const PIECE = 1024 * 1024;
+  const DEV = sessionStorage.getItem('sav-screen-dev') || (Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
+  sessionStorage.setItem('sav-screen-dev', DEV);
+  const $ = s => document.querySelector(s);
+  const devNow = () => performance.timeOrigin + performance.now();
+  const dec = new TextDecoder();
+
+  /* ---------- saved media (IndexedDB "sav-screen": media, parts) ---------- */
+  const DB = (() => {
+    let p;
+    const db = () => p || (p = new Promise((res, rej) => {
+      const r = indexedDB.open('sav-screen', 1);
+      r.onupgradeneeded = () => { r.result.createObjectStore('media', { keyPath: 'id' }); r.result.createObjectStore('parts', { keyPath: 'k' }); };
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    }));
+    const run = async (store, mode, fn) => {
+      const d = await db();
+      return new Promise((res, rej) => {
+        const t = d.transaction(store, mode), r = fn(t.objectStore(store)); let out;
+        if (r) r.onsuccess = () => { out = r.result; };
+        t.oncomplete = () => res(out); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
+      });
+    };
+    return { get: (s, k) => run(s, 'readonly', x => x.get(k)), put: (s, v) => run(s, 'readwrite', x => x.put(v)), del: (s, k) => run(s, 'readwrite', x => x.delete(k)),
+      keys: s => run(s, 'readonly', x => x.getAllKeys()), clear: s => run(s, 'readwrite', x => x.clear()) };
+  })();
+  navigator.storage?.persist?.().catch(() => { });
+
+  const urls = new Map();         // media id -> object URL
+  async function urlFor(id) {
+    if (urls.has(id)) return urls.get(id);
+    const r = await DB.get('media', id).catch(() => null); if (!r) return null;
+    const u = URL.createObjectURL(r.blob); urls.set(id, u); return u;
+  }
+  DB.keys('media').then(ks => ks.forEach(urlFor)).catch(() => { });
+
+  /* ---------- state ---------- */
+  let link = null, relayUp = false, heardAt = 0, startedAt = Date.now();
+  let layout = null, frame = null, ep = '', seq = 0, rev = 0;
+  let pc = null, sess = '', ctl = null, med = null, rtc = 'waiting', remoteSet = false, pending = [];
+  let manifest = [], rx = null, writes = Promise.resolve(), progress = null, saveErr = '';
+  let clk = [], relayClk = [];    // clock samples: [offset, rtt] over the direct link; offsets over the relay
+  const missing = new Set();
+
+  const up = m => link && link.send(`p/${PID}/up`, Object.assign({ dev: DEV }, m));
+  const isFs = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+  const size = () => ({ w: innerWidth, h: innerHeight, dpr: devicePixelRatio || 1, fs: isFs() });
+  // hello also lists (up to 100) media saved here, so the operator knows what this screen can show even without the direct link
+  function hello() { up(Object.assign({ t: 'hello', ua: navigator.userAgent, sess, have: [...urls.keys()].slice(0, 100) }, size())); }
+
+  link = Relay.join(ROOM, onRelay, ok => { relayUp = ok; if (ok) hello(); ui(); }, { subs: [`p/${PID}/down`] });
+  setInterval(() => { if (relayUp) hello(); }, 4000);
+  addEventListener('pagehide', () => up({ t: 'bye' }));
+
+  /** The Standby AV computer's clock, as best we know it. */
+  function mainNow() {
+    if (clk.length) { const best = clk.reduce((a, b) => (b[1] < a[1] ? b : a)); return devNow() + best[0]; }
+    if (relayClk.length) return devNow() + Math.max(...relayClk);
+    return devNow();
+  }
+
+  function accept(m) {
+    if (m.ep && m.ep !== ep) { ep = m.ep; seq = 0; rev = 0; relayClk = []; }
+    heardAt = Date.now();
+  }
+  function onLayout(m) { accept(m); if (m.rev < rev) return; rev = m.rev; layout = m; ui(); }
+  function onFrame(m, viaRelay) {
+    accept(m);
+    if (viaRelay) { relayClk.push(m.at - devNow()); if (relayClk.length > 20) relayClk.shift(); }
+    if (m.seq <= seq) return;
+    seq = m.seq; frame = m;
+    draw();   // at once, not at the next animation frame: GO shows sooner
+  }
+
+  function onRelay(type, m) {
+    if (m.t === 'layout') onLayout(m);
+    else if (m.t === 'frame') onFrame(m, true);
+    else if (m.t === 'sig' && m.dev === DEV) onSig(m);
+  }
+
+  /* ---------- the direct link ---------- */
+  function closePc() { try { pc?.close(); } catch (e) { } pc = ctl = med = null; rx = null; }
+  const NO_RTC = qs.get('rtc') === 'off';   // for testing: behave as if the network blocks the direct link
+  async function onSig(m) {
+    if (NO_RTC && !m.failed) return;
+    try {
+      if (m.failed) { if (!sess || m.sess === sess) { closePc(); rtc = 'failed'; ui(); } return; }
+      if (m.sdp && m.sdp.type === 'offer') {
+        closePc();
+        sess = m.sess; remoteSet = false; pending = []; rtc = 'connecting'; ui();
+        const my = sess, p = new RTCPeerConnection({ iceServers: ICE });
+        pc = p;
+        p.onicecandidate = e => { if (e.candidate && sess === my) up({ t: 'sig', sess: my, ice: e.candidate.toJSON() }); };
+        p.onconnectionstatechange = () => {
+          if (sess !== my) return;
+          if (p.connectionState === 'failed') { rtc = 'failed'; closePc(); ui(); }
+          else if (p.connectionState === 'disconnected' || p.connectionState === 'closed') { if (rtc === 'connected') { rtc = 'lost'; ui(); } }
+        };
+        p.ondatachannel = e => { if (sess !== my) return; if (e.channel.label === 'ctl') setupCtl(e.channel); else if (e.channel.label === 'media') setupMedia(e.channel); };
+        await p.setRemoteDescription(m.sdp); remoteSet = true;
+        for (const c of pending.splice(0)) await p.addIceCandidate(c).catch(() => { });
+        await p.setLocalDescription(await p.createAnswer());
+        up({ t: 'sig', sess: my, sdp: p.localDescription.toJSON() });
+      } else if (m.ice && m.sess === sess && pc) {
+        if (remoteSet) await pc.addIceCandidate(m.ice).catch(() => { }); else pending.push(m.ice);
+      }
+    } catch (e) { console.warn('Wireless screen: signalling', e); }
+  }
+
+  const send = m => { if (ctl?.readyState === 'open') { try { ctl.send(JSON.stringify(m)); } catch (e) { } } };
+  function setupCtl(ch) {
+    ctl = ch;
+    ch.onopen = () => { rtc = 'connected'; clk = []; ui(); ping(); send(Object.assign({ t: 'status' }, size())); hello(); };
+    ch.onclose = () => { if (ctl === ch) { rtc = 'lost'; ctl = null; ui(); } };
+    ch.onmessage = e => {
+      let m; try { m = JSON.parse(e.data); } catch (x) { return; }
+      if (m.t === 'frame') onFrame(m, false);
+      else if (m.t === 'layout') onLayout(m);
+      else if (m.t === 'pong') { const t = devNow(), rtt = t - m.a; clk.push([m.b - (m.a + rtt / 2), rtt]); if (clk.length > 10) clk.shift(); }
+      else if (m.t === 'manifest') { manifest = m.files || []; sendHave(); }
+    };
+    if (ch.readyState === 'open') ch.onopen();
+  }
+  let pings = 0;
+  function ping() { if (ctl?.readyState !== 'open') return; send({ t: 'ping', a: devNow() }); pings++; setTimeout(ping, pings < 8 ? 500 : 10000); }
+
+  /* ---------- receiving media ---------- */
+  async function sendHave() {
+    const files = {};
+    const have = new Set(await DB.keys('media').catch(() => []));
+    const parts = await DB.keys('parts').catch(() => []);
+    const pieces = new Map();
+    for (const k of parts) { const i = k.lastIndexOf('|'), id = k.slice(0, i); if (!pieces.has(id)) pieces.set(id, new Set()); pieces.get(id).add(+k.slice(i + 1)); }
+    for (const f of manifest) {
+      if (have.has(f.id)) { files[f.id] = f.size; continue; }
+      const s = pieces.get(f.id); if (!s) continue;
+      let n = 0; while (s.has(n)) n++;
+      if (n * PIECE >= f.size) { if (await assemble(f).catch(() => false)) files[f.id] = f.size; }
+      else if (n) files[f.id] = n * PIECE;
+    }
+    send({ t: 'have', files });
+    ui();
+  }
+
+  function setupMedia(ch) {
+    med = ch; ch.binaryType = 'arraybuffer';
+    ch.onmessage = e => {
+      if (typeof e.data === 'string') {
+        let m; try { m = JSON.parse(e.data); } catch (x) { return; }
+        if (m.t === 'file') { rx = { id: m.id, size: m.size, type: m.type, name: m.name, off: m.from, buf: [], bytes: 0, n: Math.round(m.from / PIECE) }; progress = { name: m.name, bytes: m.from, size: m.size }; ui(); }
+        else if (m.t === 'end' && rx && rx.id === m.id) { const r = rx; rx = null; flush(r, true); }
+        return;
+      }
+      const b = new Uint8Array(e.data), il = b[0], id = dec.decode(b.subarray(1, 1 + il));
+      const off = new DataView(e.data, 1 + il, 8).getFloat64(0), data = b.subarray(1 + il + 8);
+      if (!rx || rx.id !== id) return;
+      if (off !== rx.off + rx.bytes) { rx = null; sendHave(); return; }   // out of step: start that file again from what's saved
+      rx.buf.push(data); rx.bytes += data.length;
+      if (rx.bytes >= PIECE) flush(rx, false);
+    };
+  }
+
+  function flush(r, last) {
+    const blob = new Blob(r.buf), n = r.n, end = r.off + r.bytes;
+    r.buf = []; r.off = end; r.bytes = 0; r.n++;
+    writes = writes.then(async () => {
+      if (blob.size) await DB.put('parts', { k: r.id + '|' + n, id: r.id, n, blob });
+      send({ t: 'got', id: r.id, bytes: end });
+      if (progress && progress.name === r.name) { progress.bytes = end; uiSoon(); }
+      if (last) {
+        const ok = await assemble(r);
+        if (ok) send({ t: 'done', id: r.id, size: r.size }); else send({ t: 'fail', id: r.id, why: 'the file arrived damaged' });
+        progress = null; ui();
+      }
+    }).catch(e => { saveErr = 'Can’t save media on this device (' + (e?.name || e) + '). It may be out of space.'; send({ t: 'fail', id: r.id, why: saveErr }); progress = null; ui(); });
+  }
+
+  /** Puts a file's saved pieces together, checks it, and keeps it as one file. */
+  async function assemble(f) {
+    const count = Math.max(1, Math.ceil(f.size / PIECE)), blobs = [];
+    for (let n = 0; n < count; n++) { const p = await DB.get('parts', f.id + '|' + n); if (!p) return false; blobs.push(p.blob); }
+    const blob = new Blob(blobs, { type: f.type || '' });
+    let ok = blob.size === f.size;
+    if (ok && blob.size <= 64 * 1024 * 1024 && crypto.subtle) {   // media ids start with the file's SHA-256
+      const h = [...new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()))].map(x => x.toString(16).padStart(2, '0')).join('');
+      ok = f.id.startsWith(h.slice(0, 24)) || !/^[0-9a-f]{24}/.test(f.id);
+    }
+    for (let n = 0; n < count; n++) await DB.del('parts', f.id + '|' + n).catch(() => { });
+    if (!ok) return false;
+    await DB.put('media', { id: f.id, name: f.name, type: f.type, size: f.size, blob });
+    const old = urls.get(f.id); if (old) URL.revokeObjectURL(old);
+    urls.delete(f.id); await urlFor(f.id);
+    return true;
+  }
+
+  /* ---------- drawing ---------- */
+  const shown = new Map();   // iid -> opacity on screen (smoothed between messages)
+  let boShown = null, lastT = performance.now();
+  // Over the direct link frames come 30 a second, so little smoothing; over the relay about 8 a second
+  const smooth = (cur, target, dt) => (cur == null || Math.abs(target - cur) > 0.34) ? target : cur + (target - cur) * Math.min(1, dt / (rtc === 'connected' ? 0.03 : 0.1));
+
+  function build(dt) {
+    missing.clear();
+    if (!layout || !layout.output) return { boxes: [], blackout: 1 };
+    const f = frame, now = mainNow(), boxes = new Map((f?.boxes || []).map(b => [b.id, b]));
+    const el = f ? Math.max(0, (now - f.at) / 1000) : 0, seen = new Set();
+    const out = layout.surfaces.map(sf => {
+      const b = boxes.get(sf.id);
+      const items = (b?.items || []).map(it => {
+        const x = Object.assign({}, it);
+        if (it.content === 'media') { const u = urls.get(it.media); if (!u) { missing.add(it.media); return null; } x.url = u; }
+        if (it.isMovie && it.playing && it.pos != null) { x.pos = it.pos + el * (it.rate || 1); if (it.hi != null && x.pos > it.hi) x.pos = it.hi; }
+        if (it.t != null && it.run) x.t = it.t + el;
+        x.opacity = smooth(shown.get(it.iid), it.opacity, dt); shown.set(it.iid, x.opacity); seen.add(it.iid);
+        return x;
+      }).filter(Boolean);
+      return { surface: sf, items, grid: !!b?.grid };
+    });
+    for (const k of shown.keys()) if (!seen.has(k)) shown.delete(k);
+    boShown = smooth(boShown, f ? f.bo : 0, dt);
+    return { output: { id: layout.output.id, name: layout.output.name, screen: 'wireless' }, boxes: out, blackout: boShown };
+  }
+  window.PJ_SMOOTH = true;   // projector.js: keep videos in step gently (speed nudges) rather than by jumping
+  function draw() {
+    const t = performance.now(), dt = (t - lastT) / 1000; lastT = t;
+    try { window.PJ?.render(build(dt)); } catch (e) { console.warn(e); }
+  }
+  (function loop() { draw(); requestAnimationFrame(loop); })();
+  setInterval(() => { if (performance.now() - lastT > 40) draw(); }, 20);   // if animation frames are slowed
+  setInterval(() => { if (document.hidden) return; uiSoon(); }, 1000);
+
+  /* ---------- the panel on this screen ---------- */
+  const panel = document.createElement('div');
+  panel.id = 'wl';
+  panel.innerHTML = `<div class="wlbox">
+    <h1>Standby AV <span id="wlName"></span></h1><div id="wlShow" class="dim"></div>
+    <div class="ln"><i class="dot" id="wlD1"></i><span id="wlRelay"></span></div>
+    <div class="ln"><i class="dot" id="wlD2"></i><span id="wlRtc"></span></div>
+    <div class="ln" id="wlMedia"></div><progress id="wlProg" max="1" hidden></progress>
+    <p id="wlWarn" class="warn" hidden></p>
+    <div class="btns"><button id="wlFull" class="go">Full screen</button><button id="wlHide">Hide this panel</button><button id="wlClear">Delete saved media</button></div>
+    <p class="dim small">Keep this page open, plugged in, with the screen on. Tap anywhere to see this panel again. <span id="wlIos"></span></p></div>`;
+  document.body.appendChild(panel);
+  let hidden = false;
+  const wake = { lock: null };
+  async function keepAwake() { try { if (!wake.lock && navigator.wakeLock) { wake.lock = await navigator.wakeLock.request('screen'); wake.lock.addEventListener('release', () => { wake.lock = null; }); } } catch (e) { } }
+  keepAwake();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { keepAwake(); hello(); } });
+  $('#wlFull').onclick = async e => {
+    e.stopPropagation(); keepAwake();
+    const el = document.documentElement;
+    try { await (el.requestFullscreen ? el.requestFullscreen() : el.webkitRequestFullscreen?.()); } catch (x) { }
+    if (!isFs()) { hidden = true; ui(); }   // no full screen here (iPhone): at least clear the panel away
+  };
+  $('#wlHide').onclick = e => { e.stopPropagation(); hidden = true; ui(); };
+  $('#wlClear').onclick = async e => {
+    e.stopPropagation();
+    if (!confirm('Delete every picture and video saved on this device for Standby AV? They will be sent again.')) return;
+    await DB.clear('media'); await DB.clear('parts'); urls.forEach(u => URL.revokeObjectURL(u)); urls.clear(); sendHave();
+  };
+  document.addEventListener('click', e => { if (!panel.contains(e.target)) { hidden = !hidden; ui(); } });
+  const onFs = () => { hidden = isFs(); send(Object.assign({ t: 'status' }, size())); hello(); ui(); };
+  document.addEventListener('fullscreenchange', onFs); document.addEventListener('webkitfullscreenchange', onFs);
+  let rs = 0; addEventListener('resize', () => { clearTimeout(rs); rs = setTimeout(() => { send(Object.assign({ t: 'status' }, size())); hello(); }, 300); });
+  if (/iPhone|iPod/.test(navigator.userAgent)) $('#wlIos').textContent = 'On an iPhone, Share → Add to Home Screen opens it without the browser bars.';
+
+  let uiT = 0;
+  function uiSoon() { if (!uiT) uiT = setTimeout(() => { uiT = 0; ui(); }, 150); }
+  function ui() {
+    panel.hidden = hidden;
+    const t = Date.now(), fresh = t - heardAt < 12000;
+    $('#wlName').textContent = layout?.output ? '· ' + layout.output.name : '';
+    $('#wlShow').textContent = layout?.show ? 'Show: ' + layout.show : '';
+    $('#wlD1').className = 'dot ' + (relayUp && fresh ? 'ok' : relayUp ? 'wait' : 'bad');
+    $('#wlRelay').textContent = !relayUp ? 'Connecting to the relay (needs the internet)…'
+      : !heardAt ? 'Waiting for Standby AV. Is the show open there, with this projector set to Wireless?'
+      : !fresh ? 'Lost touch with Standby AV. Is it still open?'
+      : layout && !layout.output ? 'This projector isn’t set to Wireless in the open show (or was deleted).' : 'Connected to Standby AV';
+    const slow = rtc !== 'connected' && heardAt && t - startedAt > 20000;
+    $('#wlD2').className = 'dot ' + (rtc === 'connected' ? 'ok' : rtc === 'failed' || slow ? 'bad' : 'wait');
+    $('#wlRtc').textContent = rtc === 'connected' ? 'Direct link: connected' : rtc === 'failed' ? 'Direct link: failed' : rtc === 'lost' ? 'Direct link lost: trying again…'
+      : rtc === 'connecting' ? 'Direct link: connecting…' : 'Direct link: waiting';
+    const need = manifest.length, ready = manifest.filter(f => urls.has(f.id)).length;
+    $('#wlMedia').textContent = rtc !== 'connected' && !need ? '' : need ? `Pictures and videos: ${ready} of ${need} saved here` + (progress ? ` · receiving ${progress.name}` : '') : 'No pictures or videos needed';
+    const pr = $('#wlProg');
+    pr.hidden = !progress; if (progress) pr.value = progress.size ? progress.bytes / progress.size : 0;
+    const warn = [];
+    if (rtc === 'failed' || slow) warn.push('This screen can’t connect directly to the Standby AV computer: the network is blocking device-to-device traffic (common on school Wi‑Fi). Put both on the booth router or a phone hotspot. Text, colour and spotlight cues still show; pictures and videos can’t be sent until then.');
+    if (missing.size) warn.push('A cue is showing a picture or video that isn’t saved here yet, so it shows nothing.');
+    if (saveErr) warn.push(saveErr);
+    $('#wlWarn').hidden = !warn.length; $('#wlWarn').textContent = warn.join(' ');
+    $('#wlFull').hidden = isFs();
+  }
+  ui();
+})();

@@ -35,9 +35,12 @@ const Projection = (() => {
   }
 
   function screens() { return details ? details.screens : []; }
-  function screenFor(o) { return !o || o.screen === 'window' ? null : screens().find(s => s.label === o.screen) || null; }
+  function screenFor(o) { return !o || o.screen === 'window' || o.screen === 'wireless' ? null : screens().find(s => s.label === o.screen) || null; }
+
+  const wireless = o => o?.screen === 'wireless' && typeof Wireless !== 'undefined';
 
   function status(sf) {
+    if (wireless(sf)) return Wireless.status(sf);
     const open = isOpen(sf.id);
     if (sf.screen === 'window') return open ? 'Test window open' : 'Test window (closed)';
     if (!details) return 'Allow screen access to find projectors';
@@ -48,6 +51,7 @@ const Projection = (() => {
 
   /** Must be called from a click (Chrome only lets a click open a window). */
   function open(sf) {
+    if (wireless(sf)) { Wireless.showLink(sf); return; }
     let feat;
     const sc = screenFor(sf);
     if (sc) feat = `popup=1,left=${sc.left},top=${sc.top},width=${sc.width},height=${sc.height}`;
@@ -59,8 +63,12 @@ const Projection = (() => {
     emit();
   }
   function close(id) { const w = wins.get(id); if (w && !w.closed) w.close(); wins.delete(id); emit(); }
-  function isOpen(id) { const w = wins.get(id); return !!w && !w.closed; }
-  function openAll() { outputs().forEach(o => { if (!isOpen(o.id)) open(o); }); }
+  function isOpen(id) {
+    const o = outputs().find(x => x.id === id);
+    if (wireless(o)) return Wireless.connected(id);
+    const w = wins.get(id); return !!w && !w.closed;
+  }
+  function openAll() { outputs().forEach(o => { if (!wireless(o) && !isOpen(o.id)) open(o); }); }
 
   function setBlackout(on, fade = 1) {
     if (on === bo.on) return;
@@ -75,7 +83,8 @@ const Projection = (() => {
       if (!sf || sf.id !== sfId) continue;
       if (v.content === 'media' && !r.vis.url) continue;
       if (v.content === 'camera' && !r.vis.stream) continue;
-      out.push({ iid: r.iid, content: v.content, url: r.vis.url, isMovie: v.isMovie, pos: r.vis.pos ?? null,
+      out.push({ iid: r.iid, content: v.content, url: r.vis.url, file: v.content === 'media' ? v.file : null, run: !r.paused, isMovie: v.isMovie, pos: r.vis.pos ?? null,
+        lo: v.start || 0, hi: v.end ?? v.duration ?? null,
         playing: v.isMovie && !r.vis.ended && !r.paused, opacity: r.vis.opacity, fit: v.fit, text: v.text, textSize: v.textSize,
         textColor: v.textColor, align: v.align, bg: v.bg, colour: v.colour, spot: r.vis.spot, soft: v.spot.soft,
         view: r.vis.view || { zoom: 1, x: 0, y: 0 }, rotate: v.rotate || 0, flipH: !!v.flipH, flipV: !!v.flipV,
@@ -92,6 +101,7 @@ const Projection = (() => {
     const boxes = new Map(surfaces().map(sf => [sf.id, { surface: sf, items: items(sf.id), grid: grid.has(sf.id) }]));
     for (const o of outputs()) {
       const st = { output: o, boxes: boxesOn(o.id).map(sf => boxes.get(sf.id)), blackout: bo.v };
+      if (wireless(o)) { try { Wireless.frame(o, st); } catch (e) { console.warn(e); } continue; }
       const w = wins.get(o.id);
       if (w && !w.closed) { try { w.PJ?.render(st); } catch (e) { } }
     }
@@ -106,8 +116,11 @@ const Projection = (() => {
       try { el.contentWindow?.PJ?.render(st); } catch (e) { }
     }
   }
-  (function loop() { frame(); requestAnimationFrame(loop); })();
-  setInterval(() => { if (document.hidden) frame(); }, 40);   // keep fades going if this tab is hidden
+  let lastFrame = 0;
+  (function loop() { lastFrame = now(); frame(); requestAnimationFrame(loop); })();
+  // Keep going if Chrome slows or stops animation frames (this tab hidden, or its window covered):
+  // fades carry on, and wireless screens still get GO at once.
+  setInterval(() => { if (now() - lastFrame > 30) { lastFrame = now(); frame(); } }, 16);
 
   return {
     loadScreens, screens, status, open, close, isOpen, openAll, setBlackout, surfaceOf,
@@ -119,7 +132,7 @@ const Projection = (() => {
     /** A preview <iframe>: of one box, flat (load it with ?preview&flat), or of a whole projector. */
     previewBox(el, surfaceId) { previews.set(el, { surfaceId }); },
     previewOutput(el, outputId, opts = {}) { previews.set(el, { outputId, grid: !!opts.grid }); },
-    outputSize(o) { const sc = screenFor(o); return sc ? [sc.width, sc.height] : [1920, 1080]; },
+    outputSize(o) { if (wireless(o)) return Wireless.size(o.id) || [1920, 1080]; const sc = screenFor(o); return sc ? [sc.width, sc.height] : [1920, 1080]; },
     boxesOn,
     onChange: f => listeners.add(f)
   };

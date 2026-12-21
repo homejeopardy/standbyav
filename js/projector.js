@@ -3,7 +3,8 @@
      { output, boxes: [{ surface, items, grid }], blackout }
    Each box is drawn in its own layer and warped by its own corner pin, so one projector can
    put different pictures in different places. Masks of every box are drawn last, in output
-   space, over everything. Movies are always muted here; their sound plays from the main page. */
+   space, over everything. Movies are always muted here; their sound plays from the main page.
+   On a wireless screen (projector.html?room=…&p=…), js/wireless-screen.js calls PJ.render instead. */
 'use strict';
 (() => {
   const qs = new URLSearchParams(location.search);
@@ -202,8 +203,18 @@
         const v = L.media;
         if (v) look(L, it, w, h);
         if (v && it.isMovie) {
-          if (Math.abs(v.playbackRate - it.rate) > 0.001) v.playbackRate = it.rate;
-          if (it.pos != null && v.readyState >= 1 && Math.abs(v.currentTime - it.pos) > 0.25 && !v.seeking) v.currentTime = it.pos;
+          // In step with the main computer. Wireless screens (PJ_SMOOTH) nudge the speed for small
+          // differences, so a slow seek on a phone can't keep them jumping; big ones still jump.
+          let adj = 1;
+          if (it.pos != null && v.readyState >= 1 && !v.seeking) {
+            const d = it.pos - v.currentTime;
+            if (window.PJ_SMOOTH && it.playing && !v.paused) {
+              if (Math.abs(d) > 0.6) v.currentTime = it.pos + 0.1;
+              else if (Math.abs(d) > 0.025) adj = 1 + clampN(d * 0.8, -0.12, 0.12);
+            } else if (Math.abs(d) > (window.PJ_SMOOTH && !it.playing ? 0.04 : 0.25)) v.currentTime = it.pos;
+          }
+          const want = it.rate * adj;
+          if (Math.abs(v.playbackRate - want) > 0.001) v.playbackRate = want;
           if (it.playing && v.paused) v.play().catch(() => { });
           if (!it.playing && !v.paused) v.pause();
         }

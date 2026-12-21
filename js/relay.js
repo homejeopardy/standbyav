@@ -14,7 +14,7 @@ const Relay = (() => {
   const str = s => { const u = enc.encode(s); return [u.length >> 8, u.length & 255, ...u]; };
   const packet = (type, body) => new Uint8Array([type, ...lenBytes(body.length), ...body]);
 
-  function client(url, topic, onMsg, onState) {
+  function client(url, topic, subs, onMsg, onState) {
     let ws = null, alive = false, timer = null, ping = null, closed = false, buf = new Uint8Array(0);
     const open = () => {
       if (closed) return;
@@ -40,7 +40,8 @@ const Relay = (() => {
         if (type === 2) {   // CONNACK
           if (body[1] !== 0) { ws.close(); return; }
           alive = true; onState();
-          ws.send(packet(0x82, [0, 1, ...str(topic + '#'), 0]));   // SUBSCRIBE, QoS 0
+          const f = subs.flatMap(x => [...str(topic + x), 0]);
+          ws.send(packet(0x82, [0, 1, ...f]));   // SUBSCRIBE, QoS 0, one or more filters
           clearInterval(ping); ping = setInterval(() => { try { ws.send(new Uint8Array([0xC0, 0])); } catch (e) { } }, 20000);
         } else if (type === 3) {   // PUBLISH
           const tl = (body[0] << 8) | body[1], t = dec.decode(body.slice(2, 2 + tl));
@@ -58,8 +59,13 @@ const Relay = (() => {
     };
   }
 
-  /** join(room, onMessage(type, data), onStatus(connected)) -> { send(type, data), close(), connected } */
-  function join(room, onMessage, onStatus) {
+  /** Every message is one small JSON object; we never send more than this (see docs/protocols.md). */
+  const MAX = 32 * 1024;
+
+  /** join(room, onMessage(type, data), onStatus(connected), opts) -> { send(type, data), close(), connected }
+      type is the rest of the topic after the room, e.g. "cmd" or "p/<projector>/frame".
+      opts.subs: topic filters inside the room to listen to (default ['#'] = everything). */
+  function join(room, onMessage, onStatus, opts = {}) {
     const topic = `standby-av/v1/${room}/`, seen = new Set();
     const got = (type, text) => {
       let m; try { m = JSON.parse(text); } catch (e) { return; }
@@ -68,12 +74,14 @@ const Relay = (() => {
       onMessage(type, m);
     };
     const report = () => onStatus && onStatus(cs.some(c => c.alive));
-    const cs = RELAYS.map(u => client(u, topic, got, report));
+    const cs = RELAYS.map(u => client(u, topic, opts.subs || ['#'], got, report));
     return {
       send(type, data) {
         const m = Object.assign({}, data, { mid: rid() + rid(), ts: Date.now() });
         seen.add(m.mid);
-        return cs.map(c => c.publish(type, JSON.stringify(m))).some(Boolean);
+        const text = JSON.stringify(m);
+        if (text.length > MAX && enc.encode(text).length > MAX) { console.warn('Relay: message too big, not sent', type, text.length); return false; }
+        return cs.map(c => c.publish(type, text)).some(Boolean);
       },
       get connected() { return cs.some(c => c.alive); },
       close() { cs.forEach(c => c.close()); }
@@ -82,5 +90,5 @@ const Relay = (() => {
 
   const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
   const newRoom = () => Array.from({ length: 8 }, () => LETTERS[Math.floor(Math.random() * LETTERS.length)]).join('');
-  return { join, newRoom };
+  return { join, newRoom, MAX };
 })();

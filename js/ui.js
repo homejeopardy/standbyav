@@ -851,7 +851,7 @@ const UI = (() => {
     return `<div class="insp"><div class="h">PHONE REMOTE <span class="muted" style="font-weight:400;letter-spacing:0">(this computer)</span></div>
       <div class="f"><span></span><div class="in"><label><input type="checkbox" id="remOn" ${on ? 'checked' : ''}> Let a phone control this computer</label>${on ? `<label><input type="checkbox" id="remCtl" ${Remote.control ? 'checked' : ''}> Its buttons work (off = watch only)</label>` : ''}</div></div>
       ${on ? `<div class="f"><span>Room code</span><div class="in"><b class="roomcode">${esc(Remote.room)}</b><button id="remNew">New code</button><span class="muted" id="remState"></span></div></div>
-      <div class="f"><span>On the phone</span><div class="in remq"><div id="remQr"></div><div><a href="${esc(Remote.url())}" target="_blank" rel="noopener">${esc(Remote.url())}</a><p class="muted">Scan the code with the phone’s camera, or open the address and type the room code. ${/^(localhost|127\.)/.test(location.hostname) ? '<b>This copy runs on localhost, so a phone can’t open it: use the published site.</b> ' : ''}Messages go through a public relay on the internet: anyone with the room code can press GO, so make a new code after the show.</p></div></div></div>` : ''}
+      <div class="f"><span>On the phone</span><div class="in remq"><div id="remQr"></div><div><a href="${esc(Remote.url())}" target="_blank" rel="noopener">${esc(Remote.url())}</a><p class="muted">Scan the code with the phone’s camera, or open the address and type the room code. The phone shows the whole cue list: tap a cue, then <b>Stand by</b> to stand it by. ${/^(localhost|127\.)/.test(location.hostname) ? '<b>This copy runs on localhost, so a phone can’t open it: use the published site.</b> ' : ''}Messages go through a public relay on the internet: anyone with the room code can press GO, so make a new code after the show.</p></div></div></div>` : ''}
     </div>`;
   }
   function wireRemote() {
@@ -863,13 +863,10 @@ const UI = (() => {
     stEl(); Remote.onChange(stEl);
     qr($('#remQr'), Remote.url());
   }
-  /** A QR code of the remote's address. The drawing library loads from the internet only when needed. */
-  let qrLib = null;
+  /** A QR code (js/qr.js, drawn here: nothing loads from the internet). */
   function qr(el, text) {
     if (!el) return;
-    qrLib = qrLib || new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js'; sc.onload = () => res(window.qrcode); sc.onerror = rej; document.head.appendChild(sc); });
-    qrLib.then(q => { const g = q(0, 'M'); g.addData(text); g.make(); el.innerHTML = g.createSvgTag({ cellSize: 4, margin: 2, scalable: true }); })
-      .catch(() => { qrLib = null; el.innerHTML = '<span class="muted">(QR code needs the internet)</span>'; });
+    try { el.innerHTML = QR.svg(text); } catch (e) { el.innerHTML = '<span class="muted">(link too long for a QR code)</span>'; }
   }
   $('#setBtn').onclick = openSettings;
   $('#homeSetBtn').onclick = openSettings;
