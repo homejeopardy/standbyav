@@ -4,6 +4,9 @@
    link is then made for speed and for the media files, which are saved here (IndexedDB) so a
    reload or a reconnect doesn't send them again. projector.js draws everything, exactly as in
    a projector window on the main computer; the corner pins are fractions of this screen.
+   When the layout says send: 'stream', no files come: each box arrives as a live WebRTC video
+   track (drawn by the computer) and is shown as that box's whole picture, still inside its
+   corner pin, masks and soft edges.
    Protocol: docs/protocols.md ("Wireless projectors"). */
 'use strict';
 (() => {
@@ -68,6 +71,9 @@
   let manifest = [], rx = null, writes = Promise.resolve(), progress = null, saveErr = '';
   let clk = [], relayClk = [];    // clock samples: [offset, rtt] over the direct link; offsets over the relay
   const missing = new Set();
+  const tracks = new Map();       // live stream: transceiver mid -> { stream, track }
+  let smap = {}, sinfo = null, rxStat = null, rxSent = '';   // mid -> box id; { w, h, fps } sent; what we receive
+  const live = () => layout?.send === 'stream';
 
   const up = m => link && link.send(`p/${PID}/up`, Object.assign({ dev: DEV }, m));
   const isFs = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
@@ -106,13 +112,19 @@
   }
 
   /* ---------- the direct link ---------- */
-  function closePc() { try { pc?.close(); } catch (e) { } pc = ctl = med = null; rx = null; }
+  function closePc() { try { pc?.close(); } catch (e) { } pc = ctl = med = null; rx = null; tracks.clear(); smap = {}; rxStat = null; }
   const NO_RTC = qs.get('rtc') === 'off';   // for testing: behave as if the network blocks the direct link
   async function onSig(m) {
     if (NO_RTC && !m.failed) return;
     try {
       if (m.failed) { if (!sess || m.sess === sess) { closePc(); rtc = 'failed'; ui(); } return; }
-      if (m.sdp && m.sdp.type === 'offer') {
+      if (m.sdp && m.sdp.type === 'offer' && pc && m.sess === sess) {
+        // A new offer on the same link (live-stream video tracks added): answer it, keep everything
+        if (pc.signalingState !== 'stable') return;
+        await pc.setRemoteDescription(m.sdp);
+        await pc.setLocalDescription(await pc.createAnswer());
+        up({ t: 'sig', sess, sdp: pc.localDescription.toJSON() });
+      } else if (m.sdp && m.sdp.type === 'offer') {
         closePc();
         sess = m.sess; remoteSet = false; pending = []; rtc = 'connecting'; ui();
         const my = sess, p = new RTCPeerConnection({ iceServers: ICE });
@@ -122,6 +134,13 @@
           if (sess !== my) return;
           if (p.connectionState === 'failed') { rtc = 'failed'; closePc(); ui(); }
           else if (p.connectionState === 'disconnected' || p.connectionState === 'closed') { if (rtc === 'connected') { rtc = 'lost'; ui(); } }
+        };
+        p.ontrack = e => {   // live stream: one video track per box (which box: the "streams" message)
+          if (sess !== my || e.track.kind !== 'video') return;
+          const mid = e.transceiver?.mid ?? e.track.id;
+          tracks.set(String(mid), { stream: new MediaStream([e.track]), track: e.track });
+          e.track.addEventListener('ended', () => { if (tracks.get(String(mid))?.track === e.track) tracks.delete(String(mid)); });
+          draw();
         };
         p.ondatachannel = e => { if (sess !== my) return; if (e.channel.label === 'ctl') setupCtl(e.channel); else if (e.channel.label === 'media') setupMedia(e.channel); };
         await p.setRemoteDescription(m.sdp); remoteSet = true;
@@ -145,6 +164,7 @@
       else if (m.t === 'layout') onLayout(m);
       else if (m.t === 'pong') { const t = devNow(), rtt = t - m.a; clk.push([m.b - (m.a + rtt / 2), rtt]); if (clk.length > 10) clk.shift(); }
       else if (m.t === 'manifest') { manifest = m.files || []; sendHave(); }
+      else if (m.t === 'streams') { smap = m.boxes || {}; sinfo = { w: m.w, h: m.h, fps: m.fps }; draw(); }
     };
     if (ch.readyState === 'open') ch.onopen();
   }
@@ -229,6 +249,7 @@
   function build(dt) {
     missing.clear();
     if (!layout || !layout.output) return { boxes: [], blackout: 1 };
+    if (live()) return buildLive();
     const f = frame, now = mainNow(), boxes = new Map((f?.boxes || []).map(b => [b.id, b]));
     const el = f ? Math.max(0, (now - f.at) / 1000) : 0, seen = new Set();
     const out = layout.surfaces.map(sf => {
@@ -247,6 +268,54 @@
     boShown = smooth(boShown, f ? f.bo : 0, dt);
     return { output: { id: layout.output.id, name: layout.output.name, screen: 'wireless' }, boxes: out, blackout: boShown };
   }
+  /* Live stream: each box shows its video track, stretched over the box (the computer drew it the
+     shape of this screen), with blackout and brightness already in the picture. */
+  function streamOf(boxId) {
+    for (const mid in smap) if (smap[mid] === boxId && tracks.has(mid)) return tracks.get(mid).stream;
+    return null;
+  }
+  const LIVE_ITEM = { content: 'camera', isMovie: false, fit: 'stretch', view: { zoom: 1, x: 0, y: 0 }, rotate: 0, flipH: false, flipV: false,
+    bright: 1, contrast: 1, sat: 1, tint: null, tintAmt: 0, blur: 0, invert: 0, sepia: 0, hue: 0, shape: 'none', vignette: 0, crop: null };
+  function buildLive() {
+    const boxes = new Map((frame?.boxes || []).map(b => [b.id, b]));
+    const out = layout.surfaces.map(sf => {
+      const b = boxes.get(sf.id), st = streamOf(sf.id);
+      // The video stays in the page while the box is empty (opacity 0), so it never has to start again
+      const items = st ? [Object.assign({ iid: 'live-' + sf.id, stream: st, opacity: b?.on ? 1 : 0 }, LIVE_ITEM)] : [];
+      return { surface: Object.assign({}, sf, { brightness: 1 }), items, grid: !!b?.grid };
+    });
+    return { output: { id: layout.output.id, name: layout.output.name, screen: 'wireless' }, boxes: out, blackout: 0 };
+  }
+
+  /* What the live stream brings in: size and frames a second, for this panel and the computer. */
+  let lastDec = null;
+  async function liveStats() {
+    if (!live()) { rxStat = null; return; }
+    let st = null;
+    if (rtc !== 'connected' || !pc) st = { err: 'needs the direct link' };
+    else if (!tracks.size || !Object.keys(smap).length) st = { err: 'waiting for the video…' };
+    else {
+      let w = 0, h = 0, dec = 0, n = 0;
+      try {
+        (await pc.getStats()).forEach(r => {
+          if (r.type === 'inbound-rtp' && (r.kind || r.mediaType) === 'video') { n++; w = Math.max(w, r.frameWidth || 0); h = Math.max(h, r.frameHeight || 0); dec += r.framesDecoded || 0; }
+        });
+      } catch (e) { }
+      const t = performance.now();
+      const prev = lastDec;
+      const fps = prev && t > prev.t ? Math.max(0, (dec - prev.dec) * 1000 / (t - prev.t) / Math.max(1, Object.keys(smap).length)) : 0;
+      lastDec = { t, dec };
+      if (!w) { const v = document.querySelector('.item video'); if (v?.videoWidth) { w = v.videoWidth; h = v.videoHeight; } }
+      st = { w, h, fps: Math.round(fps) };
+      if (playBlocked) st.err = 'needs a tap on the screen to start the pictures';
+      else if (!w || (prev && fps < 1 && n)) st.err = 'no pictures arriving';
+    }
+    rxStat = st;
+    const sig = JSON.stringify(st);
+    if (sig !== rxSent) { rxSent = sig; send(Object.assign({ t: 'status', stream: st }, size())); }
+  }
+  setInterval(() => { liveStats().then(uiSoon); }, 1000);
+
   window.PJ_SMOOTH = true;
   // Phones (iPhones in Low Power Mode, some Android browsers) may refuse to start a video
   // until someone touches the screen. Then a big "Tap to start" shows; any tap starts them.
@@ -274,7 +343,7 @@
     <h1>Standby AV <span id="wlName"></span></h1><div id="wlShow" class="mute"></div>
     <div class="ln"><i class="dot" id="wlD1"></i><span id="wlRelay"></span></div>
     <div class="ln"><i class="dot" id="wlD2"></i><span id="wlRtc"></span></div>
-    <div class="ln" id="wlMedia"></div><progress id="wlProg" max="1" hidden></progress>
+    <div class="ln" id="wlMedia"></div><div class="ln" id="wlLive" hidden><i class="dot" id="wlD3"></i><span id="wlLiveT"></span></div><progress id="wlProg" max="1" hidden></progress>
     <p id="wlWarn" class="warn" hidden></p>
     <div class="btns"><button id="wlFull" class="go">Full screen</button><button id="wlHide">Hide this panel</button><button id="wlClear">Delete saved media</button></div>
     <p class="mute small">Keep this page open, plugged in, with the screen on. Tap anywhere to see this panel again. <span id="wlIos"></span></p></div>`;
@@ -326,12 +395,20 @@
     $('#wlRtc').textContent = rtc === 'connected' ? 'Direct link: connected' : rtc === 'failed' ? 'Direct link: failed' : rtc === 'lost' ? 'Direct link lost: trying again…'
       : rtc === 'connecting' ? 'Direct link: connecting…' : 'Direct link: waiting';
     const need = manifest.length, ready = manifest.filter(f => urls.has(f.id)).length;
+    const lv = live(), r = rxStat;
+    $('#wlLive').hidden = !lv;
+    if (lv) {
+      $('#wlD3').className = 'dot ' + (r && !r.err && r.w ? 'ok' : rtc === 'failed' ? 'bad' : 'wait');
+      $('#wlLiveT').textContent = !r ? 'Live stream: starting…' : r.err ? 'Live stream: ' + r.err : `Live stream: receiving ${r.w}×${r.h} · ${r.fps} fps`;
+    }
+    $('#wlMedia').hidden = lv;
     $('#wlMedia').textContent = rtc !== 'connected' && !need ? '' : need ? `Pictures and videos: ${ready} of ${need} ${DB.memOnly ? 'ready (not saved)' : 'saved here'}` + (progress ? ` · receiving ${progress.name}` : '') : 'No pictures or videos needed';
     const pr = $('#wlProg');
     pr.hidden = !progress; if (progress) pr.value = progress.size ? progress.bytes / progress.size : 0;
     const warn = [];
-    if (rtc === 'failed' || slow) warn.push('This screen can’t connect directly to the Standby AV computer: the network is blocking device-to-device traffic (common on school Wi‑Fi). Put both on the booth router or a phone hotspot. Text, colour and spotlight cues still show; pictures and videos can’t be sent until then.');
-    if (missing.size) warn.push('A cue is showing a picture or video that isn’t saved here yet, so it shows nothing.');
+    if (lv && (rtc === 'failed' || slow)) warn.push('This screen can’t connect directly to the Standby AV computer: the network is blocking device-to-device traffic (common on school Wi‑Fi). A live stream needs that link, so nothing shows until both are on the booth router or a phone hotspot.');
+    else if (rtc === 'failed' || slow) warn.push('This screen can’t connect directly to the Standby AV computer: the network is blocking device-to-device traffic (common on school Wi‑Fi). Put both on the booth router or a phone hotspot. Text, colour and spotlight cues still show; pictures and videos can’t be sent until then.');
+    if (missing.size && !lv) warn.push('A cue is showing a picture or video that isn’t saved here yet, so it shows nothing.');
     if (DB.memOnly && !saveErr) warn.push('This browser won’t keep files, so pictures and videos are held only while this page is open. Keep it open: a reload copies them again.');
     if (saveErr) warn.push(saveErr);
     if (mediaErr) warn.push(mediaErr);

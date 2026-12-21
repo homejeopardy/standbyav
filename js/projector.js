@@ -58,7 +58,7 @@
       media = document.createElement('video');
       media.muted = true; media.playsInline = true; media.autoplay = true;
       media.srcObject = it.stream;
-      media.play().catch(() => { });
+      media.play().then(() => window.PJ_PLAYED?.(), e => window.PJ_PLAYFAIL?.(e));
       el.appendChild(media);
     }
     let tint = null, vig = null;
@@ -203,6 +203,10 @@
         if (moving && L.tx) moveText(L, it, w, h);
         const v = L.media;
         if (v) look(L, it, w, h);
+        // A live video (camera, or a wireless live stream) the browser paused: start it again, at most every 2 s
+        if (v && it.content === 'camera' && v.paused && v.srcObject && performance.now() - (L.tryAt || 0) > 2000) {
+          L.tryAt = performance.now(); v.play().then(() => window.PJ_PLAYED?.(), e => window.PJ_PLAYFAIL?.(e));
+        }
         if (v && it.isMovie) {
           // In step with the main computer. Wireless screens (PJ_SMOOTH) nudge the speed for small
           // differences, so a slow seek on a phone can't keep them jumping; big ones still jump.

@@ -170,6 +170,15 @@ Two paths:
 
 Several screens can open the same projector's link; several projectors can be wireless at once.
 
+Each wireless projector **sends pictures** one of two ways (the operator picks, per projector):
+
+| `send` | how | good for |
+|---|---|---|
+| `files` (default, and for shows saved before this existed) | the media files are copied to the screen once (data channel `media`) and it plays them itself | the sharpest picture; keeps working if the link drops once copied |
+| `stream` | the computer draws each box and sends it as a **live WebRTC video track**; no files are sent | any phone (iPhones that won't play copied videos); slightly softer, ~0.2 s behind, needs the direct link the whole time |
+
+See [Live stream](#live-stream-send-stream) below.
+
 ### Relay topics
 
 | Topic (after the room) | Direction | Messages (field `t`) |
@@ -203,7 +212,7 @@ is dragged), to a new screen at once, and over the relay at least every 5 s:
 
 ```json
 { "t": "layout", "ep": "…", "rev": 7, "show": "Into the Woods",
-  "output": { "id": "…", "name": "Projector 2" },
+  "output": { "id": "…", "name": "Projector 2" }, "send": "files",
   "surfaces": [ { "id": "…", "name": "Box 1", "corners": [[0,0],[1,0],[1,1],[0,1]],
                   "masks": [ { "points": [[0.4,0.4],[0.6,0.4],[0.6,0.6]] } ],
                   "brightness": 1, "blend": { "l": 0, "r": 0.1, "t": 0, "b": 0, "curve": 2.2 } } ] }
@@ -213,6 +222,7 @@ Corners and mask points are fractions of the screen (0–1, top left first, cloc
 onto whatever screen shows it. `output: null` means this projector isn't wireless in the open show
 any more (or was deleted). `ep` is a random id per computer page load; `rev` counts up within it.
 A screen ignores an older `rev`, and resets its counters when `ep` changes.
+`send` is `"files"` or `"stream"` (missing = `"files"`); changing it changes the layout (new `rev`).
 
 **`frame`**: what the projector shows right now.
 
@@ -302,6 +312,8 @@ screen                                  relay                                 co
 | `done {id, size}` | screen → computer | file put together, checked and saved |
 | `fail {id, why}` | screen → computer | damaged, or couldn't save (e.g. out of space). The computer tries again (up to 5 times per screen) |
 | `status {w, h, dpr, fs}` | screen → computer | size or full screen changed |
+| `streams {w, h, fps, boxes: {mid: box id}}` | computer → screen | live stream only: which video track is which box. See below |
+| `status {w, h, dpr, fs, stream: {w, h, fps, err?}}` | screen → computer | live stream only: what the screen receives, sent whenever it changes |
 
 **Clock.** The screen pings 8 times, ½ s apart, then every 10 s. For each pong:
 `rtt = now − a`, offset sample = `b − (a + rtt/2)`. It keeps the last 10 and uses the one with the
@@ -336,6 +348,69 @@ pieces saved, and the computer carries on from there. Files already saved are ne
 more than 8 MB ahead of what the screen has acknowledged (`got`). Frames go on `ctl`, so a GO isn't
 stuck behind a big file.
 
+### Live stream (`send: "stream"`)
+
+When a projector's layout says `send: "stream"`, the screen gets **no files** (the `manifest` is
+empty) and **draws no items**. Instead:
+
+**Computer (operator) side, which does all the work:**
+
+1. For each box of the projector, keep a canvas the shape of **the screen** (not of the box: a box's
+   content is laid out over the whole screen and then corner-pinned, exactly as in a projector
+   window). Size: the linked screen's `w × h × dpr` in real pixels, scaled down so the long side is
+   at most **1280** (16:9 → 1280×720), even numbers. With several screens on one projector, use the
+   biggest. Re-check when a screen's `hello`/`status` changes size.
+2. Draw each box into its canvas, unwarped, **30 times a second**, from the same per-item state a
+   `frame` carries: black background, then the items bottom first with their `opacity`,
+   fit/fill/stretch, `view` (zoom, x, y), `rotate`, `flipH`/`flipV`, colour filters, `tint`
+   (blend mode *color*, `tintAmt`), `vignette`, `shape`/`crop`, text (still, roll, crawl, type),
+   colour and spotlight; then the **box's `brightness` and the blackout** as a black layer of
+   opacity `1 − (1 − bo) × brightness`. Video positions follow the cue as in a projector window.
+   Live camera cues can be streamed too. **Not** drawn into the stream: corner pins, masks and soft
+   edges (the screen still applies those from the layout) and the test grid (the screen draws it
+   from `frame`).
+3. Send each canvas as a video track (Chrome: `canvas.captureStream(30)`) on the **existing**
+   RTCPeerConnection, one `sendonly` transceiver per box:
+   - The **computer always offers**, also for these changes. If the projector is already in
+     stream mode when the link is made, the transceivers go into the first offer. Otherwise (the
+     operator switches to stream, or adds a box) add transceivers and send a **new offer with the
+     same `sess`** over the relay (`sig {dev, sess, sdp: offer}`); the screen answers it on the same
+     connection, without dropping the data channels. Only offer from `signalingState` `stable`;
+     if no answer comes in 8 s, send the same offer again.
+   - Transceivers are reused, never removed: a box that goes away (or switching back to `files`)
+     sets its sender's track to `null` (`replaceTrack(null)`, no new offer) and leaves the map.
+   - Codec: H.264 preferred (`setCodecPreferences`, the others after it), since phones decode
+     it in hardware. VP8 works too.
+   - Encoder (`sender.setParameters` after the answer): `maxBitrate` ≈ 5 Mbps for 1280×720,
+     scaled by pixel count and kept within 1.5–6 Mbps; `maxFramerate` 30;
+     `scaleResolutionDownBy` 1; `degradationPreference` `"balanced"` where the browser takes it.
+4. After every negotiation (and whenever it changes) send on `ctl`:
+
+   ```json
+   { "t": "streams", "w": 1280, "h": 720, "fps": 30, "boxes": { "1": "<box id>", "2": "<box id>" } }
+   ```
+
+   `boxes` maps each transceiver's **`mid`** (as a string) to the box (surface) id it carries.
+   Only transceivers with a track are listed; `{}` means nothing is streamed. `w`, `h`, `fps` are
+   what is being sent (for information).
+5. `frame`s still go out (they carry the test grid, and `bo` for information), but each box has
+   **`items: []`** and **`on`**: `1` if anything is up in that box, else `0`. The screen shows a
+   box's video only while `on` is 1, so an empty box stays see-through and the grid still shows.
+
+**Screen side (already in projector.html; nothing else is needed):** on `ontrack` it keeps each video
+track by its transceiver `mid`; with the `streams` map it shows the track as the box's whole picture
+(a muted, `playsinline`, autoplaying `<video>` with `srcObject`, stretched over the screen, then
+corner-pinned, masked and soft-edged like any box). It applies no blackout or brightness of its own
+(they're in the picture). If the browser won't start the video it shows "Tap to start the
+pictures". Every second it reads `getStats()` (`inbound-rtp` video: `frameWidth`, `frameHeight`,
+`framesDecoded`) and shows "Live stream: receiving 1280×720 · 30 fps", or the problem, and sends it
+back as `status {…, stream: {w, h, fps, err?}}` (`err`: `"needs the direct link"`,
+`"waiting for the video…"`, `"no pictures arriving"`, `"needs a tap on the screen to start the
+pictures"`).
+
+A live stream needs the direct link the whole time: with no link (network blocks it) the screen
+says so and shows nothing. There's no relay fallback for pictures in stream mode.
+
 **Media ids** are the first 24 hex digits of the file's SHA-256 plus its extension in lower case,
 e.g. `c108b9b9f24843e39c170aed.mp4` (the same ids the show and GitHub sync use).
 
@@ -353,4 +428,5 @@ e.g. `c108b9b9f24843e39c170aed.mp4` (the same ids the show and GitHub sync use).
 | Layout | ≤ 20/s while editing; relay refresh every 5 s |
 | Direct link | 15 s to connect, then retried every 30 s; STUN only |
 | Media | 16 KB chunks, 1 MB pieces, 8 MB window, 1 MB / 256 KB buffer marks |
+| Live stream | one video track per box; ≤ 1280 px long side, 30 fps, ~5 Mbps at 1280×720 (1.5–6 Mbps), H.264 preferred |
 | Message ids | 400 remembered per room for dropping duplicates |

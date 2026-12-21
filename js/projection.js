@@ -123,7 +123,7 @@ const Projection = (() => {
   setInterval(() => { if (now() - lastFrame > 30) { lastFrame = now(); frame(); } }, 16);
 
   return {
-    loadScreens, screens, status, open, close, isOpen, openAll, setBlackout, surfaceOf,
+    loadScreens, screens, status, frameNow: () => { lastFrame = now(); frame(); }, open, close, isOpen, openAll, setBlackout, surfaceOf,
     get blackout() { return bo.on; },
     get hasScreenAccess() { return !!details; },
     get supported() { return 'getScreenDetails' in window; },

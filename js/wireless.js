@@ -8,6 +8,9 @@
    - sends what the projector shows, up to 30 times a second while something changes, with
      clock times so videos start and stay together.
    Pictures and videos need the direct link; text, colour and spotlight work over the relay alone.
+   A projector set to "Live stream" (output.send = 'stream') gets no files: js/stream.js draws each
+   of its boxes into a canvas here and the canvas goes to the screen as a WebRTC video track on the
+   same link (a "streams" message says which track is which box).
    Everything on the wire is in docs/protocols.md ("Wireless projectors"). */
 'use strict';
 
@@ -40,6 +43,7 @@ const Wireless = (() => {
   const wirelessOuts = () => (show()?.settings.outputs || []).filter(o => o.screen === 'wireless');
   const outOf = pid => (show()?.settings.outputs || []).find(o => o.id === pid && o.screen === 'wireless') || null;
   const devsOf = pid => [...devs.values()].filter(d => d.pid === pid);
+  const isStream = pid => outOf(pid)?.send === 'stream';
   const O = pid => { let x = outs.get(pid); if (!x) { x = { seq: 0, rev: 0, lastFrameAt: 0, relayAt: 0, layoutSig: '', layoutAt: 0, frame: null, layout: null, manifestSig: '' }; outs.set(pid, x); } return x; };
 
   /* ---------- the relay ---------- */
@@ -64,7 +68,7 @@ const Wireless = (() => {
     let d = devs.get(m.dev);
     if (!d || d.pid !== pid) {
       if (d) closePc(d);
-      d = { id: m.dev, pid, w: 0, h: 0, seen: 0, rtc: 'none', have: new Map(), queue: [], cur: null, acked: 0, waiters: [], failedAt: 0, offerAt: 0 };
+      d = { id: m.dev, pid, w: 0, h: 0, seen: 0, rtc: 'none', vt: [], rxs: null, have: new Map(), queue: [], cur: null, acked: 0, waiters: [], failedAt: 0, offerAt: 0 };
       devs.set(m.dev, d);
       if (outOf(pid)) toast(`A screen joined ${outOf(pid).name}`, 2500);
     }
@@ -94,7 +98,7 @@ const Wireless = (() => {
 
   function closePc(d) {
     if (d.pc) { try { d.pc.close(); } catch (e) { } }
-    d.pc = d.ctl = d.med = null; d.cur = null; d.queue = []; d.waiters.splice(0).forEach(f => f());
+    d.pc = d.ctl = d.med = null; d.cur = null; d.queue = []; d.vt = []; d.mapSig = ''; d.tuneSig = ''; d.rxs = null; d.waiters.splice(0).forEach(f => f());
     if (d.rtc !== 'failed') d.rtc = 'none';
   }
 
@@ -108,6 +112,7 @@ const Wireless = (() => {
     const med = pc.createDataChannel('media', { ordered: true });
     med.binaryType = 'arraybuffer'; med.bufferedAmountLowThreshold = LOW;
     d.ctl = ctl; d.med = med;
+    if (isStream(d.pid)) { streamSize(d.pid); ensureTx(d); }   // live stream: the video tracks go in the first offer
     pc.onicecandidate = e => { if (e.candidate && d.sess === sess) down(d.pid, { t: 'sig', dev: d.id, sess, ice: e.candidate.toJSON() }); };
     pc.onconnectionstatechange = () => {
       if (d.sess !== sess) return;
@@ -118,7 +123,7 @@ const Wireless = (() => {
     ctl.onopen = () => {
       if (d.sess !== sess) return;
       d.rtc = 'connected'; d.failedAt = 0; emit();
-      sendLayout(d.pid, true, d); sendFrameTo(d, O(d.pid).frame); sendManifest(d, true);
+      sendLayout(d.pid, true, d); sendFrameTo(d, O(d.pid).frame); sendManifest(d, true); syncStreams(d);
     };
     ctl.onclose = () => { if (d.sess === sess && d.rtc === 'connected') { d.rtc = 'lost'; d.cur = null; emit(); } };
     ctl.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch (x) { return; } onCtl(d, m); };
@@ -140,8 +145,10 @@ const Wireless = (() => {
   async function onSignal(d, m) {
     try {
       if (m.sdp && m.sdp.type === 'answer') {
+        if (d.pc.signalingState !== 'have-local-offer') return;   // a repeat of an answer already used
         await d.pc.setRemoteDescription(m.sdp); d.remoteSet = true;
         for (const c of d.pending.splice(0)) await d.pc.addIceCandidate(c).catch(() => { });
+        afterNegotiate(d);
       } else if (m.ice) {
         if (d.remoteSet) await d.pc.addIceCandidate(m.ice).catch(() => { }); else d.pending.push(m.ice);
       }
@@ -160,7 +167,7 @@ const Wireless = (() => {
       case 'got': if (d.cur && d.cur.id === m.id) { d.cur.bytes = m.bytes; d.acked = m.bytes; d.waiters.splice(0).forEach(f => f()); emit(); } break;
       case 'done': d.have.set(m.id, metas.get(m.id)?.size ?? m.size ?? 1); if (d.cur?.id === m.id) d.cur = null; emit(); break;
       case 'fail': d.err = m.why || ''; d.have.delete(m.id); if (d.cur?.id === m.id) d.cur = null; d.retries = (d.retries || 0) + 1; if (d.retries < 5) { planQueue(d); pump(d); } emit(); break;
-      case 'status': Object.assign(d, { w: m.w | 0 || d.w, h: m.h | 0 || d.h, fs: !!m.fs }); emit(); break;
+      case 'status': Object.assign(d, { w: m.w | 0 || d.w, h: m.h | 0 || d.h, fs: !!m.fs }); if ('stream' in m) d.rxs = m.stream || null; emit(); break;
     }
   }
 
@@ -168,7 +175,7 @@ const Wireless = (() => {
 
   /** Media ids the show uses on this projector, in cue order, with their names. */
   function mediaFor(pid) {
-    const s = show(), m = new Map(); if (!s) return m;
+    const s = show(), m = new Map(); if (!s || isStream(pid)) return m;   // a live stream needs no files
     for (const [c] of Model.all(s)) {
       const v = c.visual;
       if (c.kind !== 'video' || !v || v.content !== 'media' || !v.file) continue;
@@ -210,7 +217,7 @@ const Wireless = (() => {
   async function pump(d) {
     if (d.pumping) return;
     d.pumping = true;
-    const sess = d.sess, ok = () => d.sess === sess && d.med?.readyState === 'open';
+    const sess = d.sess, ok = () => d.sess === sess && d.med?.readyState === 'open' && !isStream(d.pid);
     try {
       while (ok() && d.queue.length) {
         const f = d.queue.shift();
@@ -238,11 +245,106 @@ const Wireless = (() => {
     finally { d.pumping = false; }
   }
 
+  /* ---------- live stream (video tracks on the direct link) ---------- */
+
+  /** The canvas size for a stream projector: the biggest screen linked to it, in real pixels, ≤ 1280 on the long side. */
+  function streamSize(pid) {
+    const ds = devsOf(pid).filter(d => d.w && d.h).sort((a, b) => b.w * b.h * (b.dpr || 1) ** 2 - a.w * a.h * (a.dpr || 1) ** 2);
+    const d = ds[0], sz = d ? Stream.sizeFor(d.w, d.h, d.dpr) : Stream.sizeFor(...(Projection.outputSize(outOf(pid) || {}) || [1920, 1080]), 1);
+    Stream.setSize(pid, sz[0], sz[1]);
+    return sz;
+  }
+  const wantBoxes = pid => isStream(pid) ? Projection.boxesOn(pid).map(sf => sf.id) : [];
+
+  function preferH264(tx) {   // iPhones and most phones decode H.264 in hardware
+    try {
+      const caps = RTCRtpReceiver.getCapabilities?.('video')?.codecs;
+      if (!caps || !tx.setCodecPreferences) return;
+      const h = caps.filter(c => /h264/i.test(c.mimeType));
+      if (h.length) tx.setCodecPreferences([...h, ...caps.filter(c => !/h264/i.test(c.mimeType))]);
+    } catch (e) { }
+  }
+
+  /** One sending transceiver per box (reused when boxes change). True if any had to be added (needs a new offer). */
+  function ensureTx(d, want = wantBoxes(d.pid)) {
+    if (!d.pc) return false;
+    let added = false;
+    want.forEach((box, i) => {
+      const tr = Stream.comp(d.pid, box).track;
+      const v = d.vt[i];
+      if (!v) {
+        const tx = d.pc.addTransceiver(tr, { direction: 'sendonly' });
+        preferH264(tx);
+        d.vt.push({ tx, box, track: tr }); added = true;
+      } else if (v.box !== box || v.track !== tr) { v.box = box; v.track = tr; v.tx.sender.replaceTrack(tr).catch(() => { }); }
+    });
+    for (let i = want.length; i < d.vt.length; i++) { const v = d.vt[i]; if (v.box || v.track) { v.box = null; v.track = null; v.tx.sender.replaceTrack(null).catch(() => { }); } }
+    return added;
+  }
+
+  function syncStreams(d) {
+    if (d.rtc !== 'connected' || !d.pc) return;
+    if (!isStream(d.pid) && !d.vt.length) return;
+    if (ensureTx(d)) renegotiate(d);
+    else {
+      // An offer whose answer got lost on the relay: send it again
+      if (d.pc.signalingState === 'have-local-offer' && Date.now() - (d.renegoAt || 0) > 8000) { d.renegoAt = Date.now(); down(d.pid, { t: 'sig', dev: d.id, sess: d.sess, sdp: d.pc.localDescription.toJSON() }); }
+      sendMap(d); tune(d);
+    }
+  }
+
+  /** A new offer on the same link (same sess): the screen answers it without dropping anything. */
+  async function renegotiate(d) {
+    const pc = d.pc, sess = d.sess;
+    if (!pc || pc.signalingState !== 'stable') { d.renego = true; return; }
+    d.renego = false;
+    try {
+      await pc.setLocalDescription(await pc.createOffer());
+      if (d.sess !== sess) return;
+      d.renegoAt = Date.now();
+      down(d.pid, { t: 'sig', dev: d.id, sess, sdp: pc.localDescription.toJSON() });
+    } catch (e) { console.warn('Wireless: new offer', e); }
+  }
+  function afterNegotiate(d) {
+    sendMap(d); tune(d);
+    if (d.renego) renegotiate(d);
+  }
+
+  /** Tells the screen which video track (by transceiver mid) is which box. */
+  function sendMap(d) {
+    const [w, h] = Stream.size(d.pid), boxes = {};
+    for (const v of d.vt) if (v.box && v.tx.mid != null) boxes[v.tx.mid] = v.box;
+    const m = { t: 'streams', w, h, fps: Stream.FPS, boxes };
+    const sig = JSON.stringify(m);
+    if (sig === d.mapSig) return;
+    if (ctlSend(d, m)) d.mapSig = sig;
+  }
+
+  /** Encoder settings: about 5 Mbps for 1280×720 (scaled by pixels, 1.5–6 Mbps), 30 fps, never scaled down on purpose. */
+  async function tune(d) {
+    const [w, h] = Stream.size(d.pid);
+    const br = Math.round(clamp(w * h / 921600 * 5e6, 1.5e6, 6e6));
+    const sig = br + ':' + d.vt.map(v => v.tx.mid + (v.box ? '+' : '-')).join(',');
+    if (sig === d.tuneSig) return;
+    d.tuneSig = sig;
+    for (const v of d.vt) {
+      const sn = v.tx.sender, p = sn.getParameters();
+      if (!p.encodings || !p.encodings.length) { d.tuneSig = ''; continue; }   // not negotiated yet
+      Object.assign(p.encodings[0], { maxBitrate: br, maxFramerate: Stream.FPS, scaleResolutionDownBy: 1 });
+      p.degradationPreference = 'balanced';
+      try { await sn.setParameters(p); }
+      catch (e) {   // a browser that doesn't take degradationPreference here
+        try { const q = sn.getParameters(); Object.assign(q.encodings[0], { maxBitrate: br, maxFramerate: Stream.FPS, scaleResolutionDownBy: 1 }); await sn.setParameters(q); }
+        catch (x) { console.warn('Wireless: encoder settings', x); }
+      }
+    }
+  }
+
   /* ---------- what the projector shows ---------- */
 
   function layoutOf(o) {
     const sfs = Projection.boxesOn(o.id).map(sf => ({ id: sf.id, name: sf.name, corners: sf.corners, masks: (sf.masks || []).map(m => ({ points: m.points })), brightness: sf.brightness ?? 1, blend: sf.blend || null }));
-    return { output: { id: o.id, name: o.name }, show: show()?.name || '', surfaces: sfs };
+    return { output: { id: o.id, name: o.name }, send: o.send === 'stream' ? 'stream' : 'files', show: show()?.name || '', surfaces: sfs };
   }
 
   function sendLayout(pid, force, onlyTo) {
@@ -251,7 +353,7 @@ const Wireless = (() => {
     const sig = JSON.stringify(lay), t = Date.now();
     if (!force && sig === X.layoutSig && t - X.layoutAt < 5000) return;
     if (!force && sig !== X.layoutSig && t - X.layoutAt < 50) return;   // dragging a corner: at most 20 a second
-    if (sig !== X.layoutSig) X.rev++;
+    if (sig !== X.layoutSig) { X.rev++; if (o) for (const d of devsOf(pid)) syncStreams(d); }
     X.layoutSig = sig; X.layoutAt = t; X.layout = lay;
     const m = Object.assign({ t: 'layout', ep: EP, rev: X.rev }, lay);
     const ds = onlyTo ? [onlyTo] : devsOf(pid);
@@ -278,10 +380,14 @@ const Wireless = (() => {
   function frame(o, st) {
     const ds = devsOf(o.id); if (!ds.length) return;
     sendLayout(o.id, false);
-    const X = O(o.id), t = Date.now();
-    const boxes = (st.boxes || []).filter(Boolean).map(b => ({ id: b.surface.id, grid: !!b.grid, items: (b.items || []).map(wireItem).filter(Boolean) }));
+    const X = O(o.id), t = Date.now(), live = o.send === 'stream';
+    // Live stream: draw the boxes into their canvases (30 a second); frames then carry no items,
+    // only whether each box has something up ("on") and the test grid
+    if (live && ds.some(d => d.rtc === 'connected')) Stream.draw(o, st);
+    const boxes = (st.boxes || []).filter(Boolean).map(b => live ? { id: b.surface.id, grid: !!b.grid, on: (b.items || []).length ? 1 : 0, items: [] }
+      : { id: b.surface.id, grid: !!b.grid, items: (b.items || []).map(wireItem).filter(Boolean) });
     const bo = r3(st.blackout || 0);
-    const sig = JSON.stringify([bo, boxes.map(b => [b.id, b.grid, b.items.map(i => Object.assign({}, i, { pos: 0, t: 0 }))])]);
+    const sig = JSON.stringify([bo, boxes.map(b => [b.id, b.grid, b.on, b.items.map(i => Object.assign({}, i, { pos: 0, t: 0 }))])]);
     const moving = boxes.some(b => b.items.some(i => (i.isMovie && i.playing) || (i.motion && i.motion !== 'none' && i.run)));
     const changed = sig !== X.sig;
     const due = changed ? t - X.lastFrameAt >= 33 : t - X.lastFrameAt >= (moving ? 500 : 1000);
@@ -301,6 +407,14 @@ const Wireless = (() => {
 
   function housekeeping() {
     const t = Date.now();
+    // Live-stream canvases: one per box of each stream projector that has a screen linked
+    const keep = new Set();
+    for (const o of wirelessOuts()) if (o.send === 'stream' && devsOf(o.id).some(d => d.rtc === 'connected')) {
+      streamSize(o.id);
+      for (const sf of Projection.boxesOn(o.id)) keep.add(o.id + '|' + sf.id);
+    }
+    for (const d of devs.values()) if (d.rtc === 'connected') syncStreams(d);
+    Stream.prune(keep); Stream.keepTicking(keep.size > 0);
     for (const d of [...devs.values()]) {
       if (t - d.seen > GONE_MS && d.rtc !== 'connected') { closePc(d); devs.delete(d.id); emit(); continue; }
       if (!outOf(d.pid)) { if (d.pc) closePc(d); continue; }
@@ -317,7 +431,7 @@ const Wireless = (() => {
   Engine.onFire(c => {
     for (const [x] of Model.walk([c])) {
       const v = x.visual; if (x.kind !== 'video' || v?.content !== 'media' || !v.file) continue;
-      const sf = Projection.surfaceOf(v), o = sf && outOf(sf.output); if (!o) continue;
+      const sf = Projection.surfaceOf(v), o = sf && outOf(sf.output); if (!o || o.send === 'stream') continue;
       for (const d of devsOf(o.id)) if (!hasAll(d, [v.file])) toast(`${o.name}: the wireless screen hasn’t got “${v.fileName || 'the file'}” yet, so it shows nothing`, 5000);
     }
   });
@@ -337,7 +451,7 @@ const Wireless = (() => {
       else { missing.push(f.name); done += d.cur?.id === f.id ? Math.min(f.size, d.cur.bytes) : h; }
     }
     const kind = /iPhone|Android.*Mobile/i.test(d.ua) ? 'Phone' : /iPad|Android|Tablet/i.test(d.ua) ? 'Tablet' : 'Computer';
-    return { id: d.id, kind, err: d.err || '', w: d.w, h: d.h, fs: d.fs, rtc: d.rtc, files: files.length, ready, missing, pct: total ? done / total : 1, cur: d.cur?.name || null, age: Date.now() - d.seen };
+    return { id: d.id, kind, live: isStream(d.pid), rxs: d.rxs, err: d.err || '', w: d.w, h: d.h, fs: d.fs, rtc: d.rtc, files: files.length, ready, missing, pct: total ? done / total : 1, cur: d.cur?.name || null, age: Date.now() - d.seen };
   }
 
   function devices(pid) { return devsOf(pid).filter(d => Date.now() - d.seen < GONE_MS || d.rtc === 'connected').map(devInfo); }
@@ -346,12 +460,21 @@ const Wireless = (() => {
     return i.rtc === 'connected' ? 'direct link' : i.rtc === 'connecting' ? 'making the direct link…' : i.rtc === 'failed' ? 'no direct link (the network blocks it)' : i.rtc === 'lost' ? 'direct link lost, trying again' : 'over the relay';
   }
 
+  /** Words for what a live-stream screen says it receives. */
+  function liveWords(i) {
+    if (i.rtc !== 'connected') return 'live stream: needs the direct link';
+    const r = i.rxs;
+    if (!r) return 'live stream: starting…';
+    if (r.err) return 'live stream: ' + r.err;
+    return r.w ? `live stream ${r.w}×${r.h} · ${Math.round(r.fps || 0)} fps` : 'live stream: waiting for pictures…';
+  }
+
   function status(o) {
     if (!link) return 'Wireless';
     if (!relayUp) return 'Wireless: can’t reach the relay (check the internet)';
     const ds = devices(o.id);
     if (!ds.length) return 'Wireless: waiting for a screen to open the link';
-    return 'Wireless: ' + ds.map(i => `${i.kind}${i.w ? ` ${i.w}×${i.h}` : ''}, ${rtcWords(i)}${i.files ? `, media ${i.ready}/${i.files}${i.ready < i.files && i.rtc === 'connected' ? ` (${Math.round(i.pct * 100)}%)` : ''}` : ''}`).join(' · ');
+    return 'Wireless: ' + ds.map(i => `${i.kind}${i.w ? ` ${i.w}×${i.h}` : ''}, ${rtcWords(i)}${i.live ? ', ' + liveWords(i) : ''}${i.files ? `, media ${i.ready}/${i.files}${i.ready < i.files && i.rtc === 'connected' ? ` (${Math.round(i.pct * 100)}%)` : ''}` : ''}`).join(' · ');
   }
 
   /** For the pre-show check: [level, title, detail] per wireless projector. */
@@ -360,6 +483,12 @@ const Wireless = (() => {
     if (!relayUp) return ['bad', `${o.name} (wireless) can’t reach the relay`, 'Check the internet connection.'];
     if (!ds.length) return ['bad', `${o.name} (wireless): no screen connected`, 'Open its link on the phone, tablet or computer (Projection → this projector).'];
     const worst = ds.map(i => {
+      if (i.live) {
+        if (i.rtc !== 'connected') return ['bad', `${o.name} (live stream): no direct link to the ${i.kind.toLowerCase()}`, i.rtc === 'failed' ? 'The network blocks device-to-device traffic, and a live stream needs the direct link the whole time. Put both on the booth router or a phone hotspot, or switch this projector to “Copy the files”.' : 'Still connecting. A live stream needs the direct link the whole time.'];
+        if (i.rxs?.err) return ['warn', `${o.name} (live stream): ${i.rxs.err}`, 'Look at the screen: it may need a tap to start the pictures.'];
+        if (!i.fs) return ['warn', `${o.name} (wireless) isn’t full screen`, 'Tap “Full screen” on that device.'];
+        return ['ok', `${o.name} (live stream): ${i.kind.toLowerCase()} ready`, `${i.w}×${i.h}, ${liveWords(i)}.`];
+      }
       if (need && i.rtc !== 'connected' && i.ready < i.files) return ['bad', `${o.name} (wireless): no direct link to the ${i.kind.toLowerCase()}`, i.rtc === 'failed' ? 'The network blocks device-to-device traffic. Put both on the booth router or a phone hotspot. Pictures and videos can’t be sent until then; text, colour and spotlight still work.' : 'Still connecting. Pictures and videos need the direct link.'];
       if (i.rtc === 'failed') return ['warn', `${o.name} (wireless): no direct link, but every media file is already saved there`, 'Cues will show. New or changed media can’t be sent until the two devices can reach each other (booth router or phone hotspot).'];
       if (i.ready < i.files) return ['warn', `${o.name} (wireless): ${i.files - i.ready} of ${i.files} media files not there yet (${Math.round(i.pct * 100)}%)`, 'Still sending: ' + i.missing.slice(0, 3).join(', ') + (i.missing.length > 3 ? '…' : '') + '. Those cues show nothing until it’s done.'];
@@ -379,7 +508,13 @@ const Wireless = (() => {
     return `<div class="wlink"><div class="wqr">${QR.svg(u)}</div><div class="wtxt">
       <b>Open this on the phone, tablet or computer that will show ${esc(o.name)}</b>
       <a href="${esc(u)}" target="_blank" rel="noopener">${esc(u)}</a>
-      <p class="muted">Scan the code with its camera, then tap <b>Full screen</b> there. Pictures and videos are copied to it once, then saved there.
+      <label class="wsend">Send pictures by <select id="wSend">
+        <option value="files" ${o.send !== 'stream' ? 'selected' : ''}>Copying the files</option>
+        <option value="stream" ${o.send === 'stream' ? 'selected' : ''}>Live stream</option></select></label>
+      <p class="muted">${o.send === 'stream'
+        ? '<b>Live stream:</b> this computer draws the picture and streams it as video. Works on any phone, but slightly softer and about 0.2 s behind, and it needs the direct link the whole time.'
+        : '<b>Copying the files:</b> the sharpest picture, and once copied it keeps working if the link drops. Some phones (iPhones) may not play copied videos: then use Live stream.'}</p>
+      <p class="muted">Scan the code with its camera, then tap <b>Full screen</b> there.${o.send === 'stream' ? '' : ' Pictures and videos are copied to it once, then saved there.'}
       Both need to be on a network that lets devices talk to each other (the booth router or a phone hotspot; some school Wi‑Fi blocks it).
       ${local ? '<b>This copy runs on localhost, so another device can’t open it: use the published site.</b>' : ''}</p>
       <div id="wdevs" class="wdevs"></div>
@@ -389,12 +524,12 @@ const Wireless = (() => {
     const ds = devices(o.id);
     if (!relayUp) return '<p class="warn">Can’t reach the relay. Check the internet connection.</p>';
     if (!ds.length) return '<p class="muted">No screen has opened the link yet.</p>';
-    return ds.map(i => `<div class="wdev ${i.rtc === 'failed' ? 'bad' : i.rtc === 'connected' && i.ready === i.files ? 'ok' : 'wait'}">
+    return ds.map(i => `<div class="wdev ${i.rtc === 'failed' ? 'bad' : i.rtc === 'connected' && (i.live ? i.rxs && i.rxs.w && !i.rxs.err : i.ready === i.files) ? 'ok' : 'wait'}">
       <b>${i.kind}${i.w ? ` · ${i.w}×${i.h}` : ''}${i.fs ? ' · full screen' : ''}</b>
-      <span>${rtcWords(i)}${i.files ? ` · media ${i.ready} of ${i.files}` : ' · no media needed'}${i.cur ? ` · sending ${esc(i.cur)}` : ''}</span>
+      <span>${rtcWords(i)}${i.live ? ' · ' + esc(liveWords(i)) : i.files ? ` · media ${i.ready} of ${i.files}` : ' · no media needed'}${i.cur && !i.live ? ` · sending ${esc(i.cur)}` : ''}</span>
       ${i.files && i.ready < i.files && i.rtc === 'connected' ? `<progress max="1" value="${i.pct.toFixed(3)}"></progress>` : ''}
       ${i.err ? `<span class="warn">${esc(i.err)}</span>` : ''}
-      ${i.rtc === 'failed' ? '<span class="warn">The two devices can’t reach each other directly. Put both on the booth router or a phone hotspot. Text, colour and spotlight cues still work; pictures and videos won’t.</span>' : ''}
+      ${i.rtc === 'failed' ? `<span class="warn">The two devices can’t reach each other directly. Put both on the booth router or a phone hotspot. ${i.live ? 'A live stream shows nothing until then.' : 'Text, colour and spotlight cues still work; pictures and videos won’t.'}</span>` : ''}
     </div>`).join('');
   }
   let linkDraw = null;
@@ -403,6 +538,8 @@ const Wireless = (() => {
     linkDraw = () => { const el = $('#wdevs'); if (el && el.isConnected) el.innerHTML = devsHtml(o); else linkDraw = null; };
     linkDraw();
     const b = $('#wNew'); if (b) b.onclick = () => { newRoom(); rerender && rerender(); };
+    const sel = $('#wSend');
+    if (sel) sel.onchange = () => { UI.snapshot(); o.send = sel.value === 'stream' ? 'stream' : 'files'; UI.changed(false); sendLayout(o.id, true); rerender && rerender(); };
   }
   function showLink(o) { if ($('#projDlg') && !$('#projDlg').open) $('#projBtn')?.click(); }
 
