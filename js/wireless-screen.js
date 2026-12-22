@@ -43,11 +43,19 @@
     // they're held in memory instead: they still play, but a reload copies them again.
     const mem = { media: new Map(), parts: new Map() }, key = (s, v) => s === 'media' ? v.id : v.k;
     let memOnly = new URLSearchParams(location.search).has('nosave');   // &nosave=1 tests this
-    const idb = (fn, fallback) => memOnly ? Promise.resolve(fallback()) : fn().catch(() => { memOnly = true; ui(); return fallback(); });
+    // Safari's storage sometimes never answers. Nothing may wait for it for ever: a slow
+    // answer counts as "no", and after a save goes wrong files are only held in memory.
+    let dead = memOnly;
+    const timed = (p, ms) => new Promise((res, rej) => { const t = setTimeout(() => rej(new Error('storage did not answer')), ms); p.then(v => { clearTimeout(t); res(v); }, e => { clearTimeout(t); rej(e); }); });
+    const idb = (fn, fallback, ms = 6000) => dead ? Promise.resolve(fallback()) : timed(fn(), ms).catch(e => { if (/did not answer/.test(e?.message)) dead = true; return fallback(); });
+    const keep = (s, v, ms) => memOnly || dead ? Promise.resolve(false) : timed(run(s, 'readwrite', x => x.put(v)), ms).then(() => true, e => { console.warn('Wireless screen: not saved', e); memOnly = true; ui(); return false; });
     return {
-      get memOnly() { return memOnly; },
+      get memOnly() { return memOnly || dead; },
+      /** Saves to the device only; false if it can't. */
+      keep,
       get: (s, k) => mem[s].has(k) ? Promise.resolve(mem[s].get(k)) : idb(() => run(s, 'readonly', x => x.get(k)), () => undefined),
-      put: (s, v) => idb(() => run(s, 'readwrite', x => x.put(v)), () => { mem[s].set(key(s, v), v); }),
+      hold: (s, v) => { mem[s].set(key(s, v), v); },
+      drop: (s, k) => { mem[s].delete(k); },
       del: (s, k) => { mem[s].delete(k); return idb(() => run(s, 'readwrite', x => x.delete(k)), () => undefined); },
       keys: s => idb(() => run(s, 'readonly', x => x.getAllKeys()), () => []).then(ks => [...new Set([...(ks || []), ...mem[s].keys()])]),
       clear: s => { mem[s].clear(); return idb(() => run(s, 'readwrite', x => x.clear()), () => undefined); }
@@ -58,9 +66,20 @@
   async function urlFor(id) {
     if (urls.has(id)) return urls.get(id);
     const r = await DB.get('media', id).catch(() => null); if (!r) return null;
+    if (!await readable(r.blob, r.size)) { await DB.del('media', id).catch(() => { }); return null; }   // saved badly: ask for it again
+    if (urls.has(id)) return urls.get(id);
     // Give the file its type again: iPhones won't play a video whose type is missing
     const b = r.type && r.blob.type !== r.type ? new Blob([r.blob], { type: r.type }) : r.blob;
     const u = URL.createObjectURL(b); urls.set(id, u); return u;
+  }
+  /** Can the saved file really be read? (Safari can keep an entry whose data is gone.) */
+  async function readable(b, size) {
+    try {
+      if (!b || !b.size || (size && b.size !== size)) return false;
+      const ends = Promise.all([b.slice(0, 16).arrayBuffer(), b.slice(-16).arrayBuffer()]);
+      const [x, y] = await Promise.race([ends, new Promise((_, rej) => setTimeout(() => rej(new Error('slow')), 5000))]);
+      return x.byteLength > 0 && y.byteLength > 0;
+    } catch (e) { return false; }
   }
   DB.keys('media').then(ks => ks.forEach(urlFor)).catch(() => { });
 
@@ -79,7 +98,9 @@
   const isFs = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
   const size = () => ({ w: innerWidth, h: innerHeight, dpr: devicePixelRatio || 1, fs: isFs() });
   // hello also lists (up to 100) media saved here, so the operator knows what this screen can show even without the direct link
-  function hello() { up(Object.assign({ t: 'hello', ua: navigator.userAgent, sess, have: [...urls.keys()].slice(0, 100) }, size())); }
+  // (an iPad calls itself a Mac: say it's an iPad)
+  const UA = navigator.userAgent + (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1 ? ' iPad' : '');
+  function hello() { up(Object.assign({ t: 'hello', ua: UA, sess, have: [...urls.keys()].slice(0, 100) }, size())); }
 
   link = Relay.join(ROOM, onRelay, ok => { relayUp = ok; if (ok) hello(); ui(); }, { subs: [`p/${PID}/down`] });
   setInterval(() => { if (relayUp) hello(); }, 4000);
@@ -174,12 +195,11 @@
   /* ---------- receiving media ---------- */
   async function sendHave() {
     const files = {};
-    const have = new Set(await DB.keys('media').catch(() => []));
     const parts = await DB.keys('parts').catch(() => []);
     const pieces = new Map();
     for (const k of parts) { const i = k.lastIndexOf('|'), id = k.slice(0, i); if (!pieces.has(id)) pieces.set(id, new Set()); pieces.get(id).add(+k.slice(i + 1)); }
     for (const f of manifest) {
-      if (have.has(f.id)) { files[f.id] = f.size; continue; }
+      if (await urlFor(f.id)) { files[f.id] = f.size; continue; }
       const s = pieces.get(f.id); if (!s) continue;
       let n = 0; while (s.has(n)) n++;
       if (n * PIECE >= f.size) { if (await assemble(f).catch(() => false)) files[f.id] = f.size; }
@@ -207,37 +227,73 @@
     };
   }
 
+  // The file arriving now is also held in memory, up to this size, so it can be put
+  // together even if the device's storage is slow, full or not answering.
+  const HOLD = 400 * 1024 * 1024;
   function flush(r, last) {
-    const blob = new Blob(r.buf), n = r.n, end = r.off + r.bytes;
+    const n = r.n, end = r.off + r.bytes, data = new Uint8Array(r.bytes);
+    let at = 0; for (const b of r.buf) { data.set(b, at); at += b.length; }
     r.buf = []; r.off = end; r.bytes = 0; r.n++;
+    if (data.length && r.size <= HOLD) (r.pieces ||= new Map()).set(n, data);
     writes = writes.then(async () => {
-      if (blob.size) await DB.put('parts', { k: r.id + '|' + n, id: r.id, n, blob });
+      if (data.length) {
+        const v = { k: r.id + '|' + n, id: r.id, n, data };
+        if (!await DB.keep('parts', v, 5000) && r.size > HOLD) DB.hold('parts', v);
+      }
       send({ t: 'got', id: r.id, bytes: end });
       if (progress && progress.name === r.name) { progress.bytes = end; uiSoon(); }
       if (last) {
         const ok = await assemble(r);
-        if (ok) send({ t: 'done', id: r.id, size: r.size }); else send({ t: 'fail', id: r.id, why: 'the file arrived damaged' });
+        if (ok) { saveErr = ''; send({ t: 'done', id: r.id, size: r.size }); } else send({ t: 'fail', id: r.id, why: 'the file arrived damaged' });
         progress = null; ui();
       }
     }).catch(e => { saveErr = 'Can’t hold pictures and videos on this device (' + (e?.name || e?.message || 'no reason given') + '). It may be out of space or memory.'; send({ t: 'fail', id: r.id, why: saveErr }); progress = null; ui(); });
   }
 
-  /** Puts a file's saved pieces together, checks it, and keeps it as one file. */
+  /** Puts a file's pieces together, checks it, and makes it ready to show. Saving the whole
+   *  file on the device comes after that, so a slow or failed save never holds up the show. */
   async function assemble(f) {
-    const count = Math.max(1, Math.ceil(f.size / PIECE)), blobs = [];
-    for (let n = 0; n < count; n++) { const p = await DB.get('parts', f.id + '|' + n); if (!p) return false; blobs.push(p.blob); }
-    const blob = new Blob(blobs, { type: f.type || '' });
+    const count = Math.max(1, Math.ceil(f.size / PIECE)), bits = [];
+    for (let n = 0; n < count; n++) {
+      let b = f.pieces?.get(n);
+      if (!b) { const p = await DB.get('parts', f.id + '|' + n); b = p?.data || p?.blob; }
+      if (!b) { await dropParts(f.id, count); return false; }
+      bits.push(b);
+    }
+    const blob = new Blob(bits, { type: f.type || '' });
     let ok = blob.size === f.size;
     if (ok && blob.size <= 64 * 1024 * 1024 && crypto.subtle) {   // media ids start with the file's SHA-256
       const h = [...new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()))].map(x => x.toString(16).padStart(2, '0')).join('');
       ok = f.id.startsWith(h.slice(0, 24)) || !/^[0-9a-f]{24}/.test(f.id);
     }
-    for (let n = 0; n < count; n++) await DB.del('parts', f.id + '|' + n).catch(() => { });
-    if (!ok) return false;
-    await DB.put('media', { id: f.id, name: f.name, type: f.type, size: f.size, blob });
+    if (!ok) { await dropParts(f.id, count); return false; }
     const old = urls.get(f.id); if (old) URL.revokeObjectURL(old);
-    urls.delete(f.id); await urlFor(f.id);
+    urls.set(f.id, URL.createObjectURL(blob));
+    f.pieces = null;
+    save({ id: f.id, name: f.name, type: f.type, size: f.size, blob }, count);
     return true;
+  }
+  async function dropParts(id, count) { for (let n = 0; n < count; n++) { DB.drop('parts', id + '|' + n); await DB.del('parts', id + '|' + n).catch(() => { }); } }
+
+  /** Saves a finished file, one at a time. Its pieces are deleted only once the whole file
+   *  is saved and can be read back: Safari loses a file made of pieces that are deleted first. */
+  let saving = Promise.resolve();
+  function save(rec, count) {
+    saving = saving.then(async () => {
+      let ok = await DB.keep('media', rec, 30000);
+      if (ok) {
+        const back = await DB.get('media', rec.id).catch(() => null);
+        ok = await readable(back?.blob, rec.size);
+        if (!ok) await DB.del('media', rec.id).catch(() => { });
+        else {   // use the saved copy, unless it's on screen now: frees the memory
+          const u = urls.get(rec.id);
+          if (u && ![...document.querySelectorAll('video,img')].some(x => x.src === u)) { urls.delete(rec.id); if (await urlFor(rec.id)) URL.revokeObjectURL(u); else urls.set(rec.id, u); }
+        }
+      }
+      if (!ok) DB.hold('media', rec);
+      await dropParts(rec.id, count);
+      uiSoon();
+    }).catch(e => console.warn('Wireless screen: saving', e));
   }
 
   /* ---------- drawing ---------- */
@@ -320,10 +376,16 @@
   // Phones (iPhones in Low Power Mode, some Android browsers) may refuse to start a video
   // until someone touches the screen. Then a big "Tap to start" shows; any tap starts them.
   let playBlocked = false, mediaErr = '';
+  const again = new Set();
   window.PJ_PLAYFAIL = e => { if (e && e.name === 'NotAllowedError' && !playBlocked) { playBlocked = true; uiSoon(); } };
   window.PJ_PLAYED = () => { if (playBlocked) { playBlocked = false; uiSoon(); } };
   window.PJ_MEDIAERR = (it, err) => {
     const f = manifest.find(x => it.url && urls.get(x.id) === it.url);
+    if (f && !again.has(f.id)) {   // the copy here may be bad: get it again, once
+      again.add(f.id); URL.revokeObjectURL(it.url); urls.delete(f.id); DB.drop('media', f.id);
+      DB.del('media', f.id).catch(() => { }).then(sendHave);
+      return;
+    }
     mediaErr = 'This device can’t play ' + (f ? '“' + f.name + '”' : 'one of the pictures or videos') + (err?.code ? ' (error ' + err.code + ')' : '') + '. An H.264 .mp4 plays everywhere; try converting it to that.';
     uiSoon();
   };

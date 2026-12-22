@@ -23,6 +23,7 @@ const Wireless = (() => {
   const ICE = [{ urls: 'stun:stun.l.google.com:19302' }];
   const CHUNK = 16 * 1024;          // bytes of file in one data-channel message
   const PIECE = 1024 * 1024;        // the screen saves (and acknowledges) every 1 MB
+  const STALL_MS = 12000;           // no word from the screen for this long: start the file again
   const WINDOW = 8 * PIECE;         // at most this much sent and not yet saved by the screen
   const HIGH = 1024 * 1024, LOW = 256 * 1024;   // data-channel buffer limits (keeps GO quick)
   const CONNECT_MS = 15000;         // no direct link by then: call it failed
@@ -204,6 +205,13 @@ const Wireless = (() => {
     d.queue = (d.manifest || []).filter(f => (+d.have.get(f.id) || 0) < f.size && f.id !== d.cur?.id).map(f => ({ ...f, from: Math.floor((+d.have.get(f.id) || 0) / PIECE) * PIECE }));
   }
 
+  /** The screen stopped confirming a file: ask what it has saved, and carry on from there. */
+  function restart(d, f) {
+    console.warn(`${d.id} went quiet during ${f.name}: starting it again`);
+    d.cur = null; d.queue = [];
+    setTimeout(() => sendManifest(d, true), 0);
+  }
+
   const drained = ch => new Promise(res => { const f = () => { ch.removeEventListener('bufferedamountlow', f); res(); }; ch.addEventListener('bufferedamountlow', f); setTimeout(f, 2000); });
   const acked = d => new Promise(res => { d.waiters.push(res); setTimeout(res, 3000); });
 
@@ -228,7 +236,12 @@ const Wireless = (() => {
         let off = f.from;
         while (off < size) {
           if (!ok()) return;
-          while (ok() && off - d.acked >= WINDOW) await acked(d);
+          let quiet = Date.now(), was = d.acked;
+          while (ok() && off - d.acked >= WINDOW) {
+            await acked(d);
+            if (d.acked !== was) { was = d.acked; quiet = Date.now(); }
+            else if (Date.now() - quiet > STALL_MS) { restart(d, f); return; }
+          }
           const buf = new Uint8Array(await rec.blob.slice(off, Math.min(size, off + PIECE)).arrayBuffer());
           for (let i = 0; i < buf.length; i += CHUNK) {
             if (!ok()) return;
