@@ -27,9 +27,10 @@
   const DB = (() => {
     let p;
     const db = () => p || (p = new Promise((res, rej) => {
+      const slow = setTimeout(() => { p = null; rej(new Error('storage did not open')); }, 5000);
       const r = indexedDB.open('sav-screen', 1);
       r.onupgradeneeded = () => { r.result.createObjectStore('media', { keyPath: 'id' }); r.result.createObjectStore('parts', { keyPath: 'k' }); };
-      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+      r.onsuccess = () => { clearTimeout(slow); res(r.result); }; r.onerror = () => { clearTimeout(slow); p = null; rej(r.error); };
     }));
     const run = async (store, mode, fn) => {
       const d = await db();
@@ -39,20 +40,25 @@
         t.oncomplete = () => res(out); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
       });
     };
-    // Some browsers (iPhone Safari, private windows, a full phone) won't keep files. Then
-    // they're held in memory instead: they still play, but a reload copies them again.
+    // Files too big to put together from memory keep their pieces here if they can't be saved.
     const mem = { media: new Map(), parts: new Map() }, key = (s, v) => s === 'media' ? v.id : v.k;
-    let memOnly = new URLSearchParams(location.search).has('nosave');   // &nosave=1 tests this
-    // Safari's storage sometimes never answers. Nothing may wait for it for ever: a slow
-    // answer counts as "no", and after a save goes wrong files are only held in memory.
-    let dead = memOnly;
-    const timed = (p, ms) => new Promise((res, rej) => { const t = setTimeout(() => rej(new Error('storage did not answer')), ms); p.then(v => { clearTimeout(t); res(v); }, e => { clearTimeout(t); rej(e); }); });
-    const idb = (fn, fallback, ms = 6000) => dead ? Promise.resolve(fallback()) : timed(fn(), ms).catch(e => { if (/did not answer/.test(e?.message)) dead = true; return fallback(); });
-    const keep = (s, v, ms) => memOnly || dead ? Promise.resolve(false) : timed(run(s, 'readwrite', x => x.put(v)), ms).then(() => true, e => { console.warn('Wireless screen: not saved', e); memOnly = true; ui(); return false; });
+    const off = new URLSearchParams(location.search).has('nosave');   // &nosave=1 tests a browser that never saves
+    // Safari's storage sometimes never answers. Nothing waits for it for ever: a slow answer
+    // counts as "no", and storage is opened afresh and tried again 10 s later.
+    let restUntil = 0;
+    const resting = () => off || Date.now() < restUntil;
+    const timed = (q, ms) => new Promise((res, rej) => {
+      const t = setTimeout(() => {
+        restUntil = Date.now() + 10000;
+        const old = p; p = null; old?.then(d => d.close(), () => { });
+        rej(new Error('storage did not answer'));
+      }, ms);
+      q.then(v => { clearTimeout(t); res(v); }, e => { clearTimeout(t); rej(e); });
+    });
+    const idb = (fn, fallback, ms = 6000) => resting() ? Promise.resolve(fallback()) : timed(fn(), ms).catch(fallback);
     return {
-      get memOnly() { return memOnly || dead; },
-      /** Saves to the device only; false if it can't. */
-      keep,
+      /** Saves on the device. Gives '' when saved, or why not. */
+      keep: (s, v, ms) => resting() ? Promise.resolve('storage did not answer') : timed(run(s, 'readwrite', x => x.put(v)), ms).then(() => '', e => { console.warn('Wireless screen: not saved', e); return e?.name === 'QuotaExceededError' ? 'full' : String(e?.message || e?.name || 'no reason given'); }),
       get: (s, k) => mem[s].has(k) ? Promise.resolve(mem[s].get(k)) : idb(() => run(s, 'readonly', x => x.get(k)), () => undefined),
       hold: (s, v) => { mem[s].set(key(s, v), v); },
       drop: (s, k) => { mem[s].delete(k); },
@@ -63,13 +69,16 @@
   })();
 
   const urls = new Map();         // media id -> object URL
+  const saved = new Set();        // media ids really saved on this device (still here after a reload)
   async function urlFor(id) {
     if (urls.has(id)) return urls.get(id);
     const r = await DB.get('media', id).catch(() => null); if (!r) return null;
-    if (!await readable(r.blob, r.size)) { await DB.del('media', id).catch(() => { }); return null; }   // saved badly: ask for it again
+    const got = r.blob || (r.data && new Blob([r.data], { type: r.type || '' }));
+    if (!await readable(got, r.size)) { await DB.del('media', id).catch(() => { }); return null; }   // saved badly: ask for it again
+    saved.add(id);
     if (urls.has(id)) return urls.get(id);
     // Give the file its type again: iPhones won't play a video whose type is missing
-    const b = r.type && r.blob.type !== r.type ? new Blob([r.blob], { type: r.type }) : r.blob;
+    const b = r.type && got.type !== r.type ? new Blob([got], { type: r.type }) : got;
     const u = URL.createObjectURL(b); urls.set(id, u); return u;
   }
   /** Can the saved file really be read? (Safari can keep an entry whose data is gone.) */
@@ -206,6 +215,7 @@
       else if (n) files[f.id] = n * PIECE;
     }
     send({ t: 'have', files });
+    tellSaved(true);
     ui();
   }
 
@@ -238,7 +248,7 @@
     writes = writes.then(async () => {
       if (data.length) {
         const v = { k: r.id + '|' + n, id: r.id, n, data };
-        if (!await DB.keep('parts', v, 5000) && r.size > HOLD) DB.hold('parts', v);
+        if (await DB.keep('parts', v, 5000) && r.size > HOLD) DB.hold('parts', v);
       }
       send({ t: 'got', id: r.id, bytes: end });
       if (progress && progress.name === r.name) { progress.bytes = end; uiSoon(); }
@@ -275,25 +285,52 @@
   }
   async function dropParts(id, count) { for (let n = 0; n < count; n++) { DB.drop('parts', id + '|' + n); await DB.del('parts', id + '|' + n).catch(() => { }); } }
 
-  /** Saves a finished file, one at a time. Its pieces are deleted only once the whole file
-   *  is saved and can be read back: Safari loses a file made of pieces that are deleted first. */
-  let saving = Promise.resolve();
+  /** Saves finished files, one at a time, and tries again when it doesn't work. The pieces
+   *  are deleted only once the whole file is saved and can be read back: Safari loses a file
+   *  made of pieces that are deleted first. */
+  const toSave = [];              // { rec, count, tries, at }
+  let saveBusy = false, saveFail = '', asked = false;
   function save(rec, count) {
-    saving = saving.then(async () => {
-      let ok = await DB.keep('media', rec, 30000);
-      if (ok) {
+    if (!asked) { asked = true; navigator.storage?.persist?.().catch(() => { }); }   // ask the browser not to clear them out
+    toSave.push({ rec, count, tries: 0, at: 0 }); saveNext();
+  }
+  async function saveNext() {
+    if (saveBusy) return;
+    const i = toSave.findIndex(x => x.at <= Date.now()); if (i < 0) return;
+    saveBusy = true;
+    const x = toSave.splice(i, 1)[0], { rec, count } = x;
+    try {
+      // Every other try saves the plain bytes instead: some Safari versions only manage that
+      const plain = x.tries % 2 === 1 && rec.size <= 200 * 1024 * 1024;
+      const v = plain ? { id: rec.id, name: rec.name, type: rec.type, size: rec.size, data: await rec.blob.arrayBuffer() } : rec;
+      let why = await DB.keep('media', v, 45000);
+      if (!why) {
         const back = await DB.get('media', rec.id).catch(() => null);
-        ok = await readable(back?.blob, rec.size);
-        if (!ok) await DB.del('media', rec.id).catch(() => { });
-        else {   // use the saved copy, unless it's on screen now: frees the memory
-          const u = urls.get(rec.id);
-          if (u && ![...document.querySelectorAll('video,img')].some(x => x.src === u)) { urls.delete(rec.id); if (await urlFor(rec.id)) URL.revokeObjectURL(u); else urls.set(rec.id, u); }
-        }
+        const b = back && (back.blob || (back.data && new Blob([back.data])));
+        if (!await readable(b, rec.size)) { why = 'it could not be read back'; await DB.del('media', rec.id).catch(() => { }); }
       }
-      if (!ok) DB.hold('media', rec);
-      await dropParts(rec.id, count);
-      uiSoon();
-    }).catch(e => console.warn('Wireless screen: saving', e));
+      if (!why) {
+        saved.add(rec.id); saveFail = '';
+        // Use the saved copy, unless it's on screen now: frees the memory
+        const u = urls.get(rec.id);
+        if (!plain && u && ![...document.querySelectorAll('video,img')].some(y => y.src === u)) { urls.delete(rec.id); if (await urlFor(rec.id)) URL.revokeObjectURL(u); else urls.set(rec.id, u); }
+        await dropParts(rec.id, count);
+      } else {
+        saveFail = why; x.tries++;
+        if (x.tries < 8) { x.at = Date.now() + Math.min(60000, 6000 * x.tries); toSave.push(x); } else await dropParts(rec.id, count);
+      }
+    } catch (e) { console.warn('Wireless screen: saving', e); }
+    finally { saveBusy = false; tellSaved(); uiSoon(); setTimeout(saveNext, 0); }
+  }
+  setInterval(saveNext, 2000);
+
+  /** Tells the Standby AV computer how many of the show's files are saved here for good. */
+  let toldSaved = '';
+  function tellSaved(force) {
+    const n = manifest.filter(f => saved.has(f.id)).length, m = { saved: n, saving: toSave.length + (saveBusy ? 1 : 0), saveErr: n < manifest.length ? saveFail : '' };
+    const sig = JSON.stringify(m);
+    if (!force && sig === toldSaved) return;
+    toldSaved = sig; send(Object.assign({ t: 'status' }, m, size()));
   }
 
   /* ---------- drawing ---------- */
@@ -382,7 +419,7 @@
   window.PJ_MEDIAERR = (it, err) => {
     const f = manifest.find(x => it.url && urls.get(x.id) === it.url);
     if (f && !again.has(f.id)) {   // the copy here may be bad: get it again, once
-      again.add(f.id); URL.revokeObjectURL(it.url); urls.delete(f.id); DB.drop('media', f.id);
+      again.add(f.id); saved.delete(f.id); URL.revokeObjectURL(it.url); urls.delete(f.id); DB.drop('media', f.id);
       DB.del('media', f.id).catch(() => { }).then(sendHave);
       return;
     }
@@ -428,7 +465,7 @@
   $('#wlClear').onclick = async e => {
     e.stopPropagation();
     if (!confirm('Delete every picture and video saved on this device for Standby AV? They will be sent again.')) return;
-    await DB.clear('media'); await DB.clear('parts'); urls.forEach(u => URL.revokeObjectURL(u)); urls.clear(); sendHave();
+    await DB.clear('media'); await DB.clear('parts'); urls.forEach(u => URL.revokeObjectURL(u)); urls.clear(); saved.clear(); toSave.length = 0; sendHave();
   };
   document.addEventListener('click', e => {
     if (playBlocked) { playBlocked = false; playAll(); ui(); return; }   // this tap starts the videos
@@ -457,6 +494,7 @@
     $('#wlRtc').textContent = rtc === 'connected' ? 'Direct link: connected' : rtc === 'failed' ? 'Direct link: failed' : rtc === 'lost' ? 'Direct link lost: trying again…'
       : rtc === 'connecting' ? 'Direct link: connecting…' : 'Direct link: waiting';
     const need = manifest.length, ready = manifest.filter(f => urls.has(f.id)).length;
+    const keptN = manifest.filter(f => saved.has(f.id)).length;
     const lv = live(), r = rxStat;
     $('#wlLive').hidden = !lv;
     if (lv) {
@@ -464,14 +502,15 @@
       $('#wlLiveT').textContent = !r ? 'Live stream: starting…' : r.err ? 'Live stream: ' + r.err : `Live stream: receiving ${r.w}×${r.h} · ${r.fps} fps`;
     }
     $('#wlMedia').hidden = lv;
-    $('#wlMedia').textContent = rtc !== 'connected' && !need ? '' : need ? `Pictures and videos: ${ready} of ${need} ${DB.memOnly ? 'ready (not saved)' : 'saved here'}` + (progress ? ` · receiving ${progress.name}` : '') : 'No pictures or videos needed';
+    $('#wlMedia').textContent = rtc !== 'connected' && !need ? '' : need ? `Pictures and videos: ${ready} of ${need} ready · ${keptN === need ? 'all saved on this device' : keptN + ' saved on this device'}` + (progress ? ` · receiving ${progress.name}` : '') : 'No pictures or videos needed';
     const pr = $('#wlProg');
     pr.hidden = !progress; if (progress) pr.value = progress.size ? progress.bytes / progress.size : 0;
     const warn = [];
     if (lv && (rtc === 'failed' || slow)) warn.push('This screen can’t connect directly to the Standby AV computer: the network is blocking device-to-device traffic (common on school Wi‑Fi). A live stream needs that link, so nothing shows until both are on the booth router or a phone hotspot.');
     else if (rtc === 'failed' || slow) warn.push('This screen can’t connect directly to the Standby AV computer: the network is blocking device-to-device traffic (common on school Wi‑Fi). Put both on the booth router or a phone hotspot. Text, colour and spotlight cues still show; pictures and videos can’t be sent until then.');
     if (missing.size && !lv) warn.push('A cue is showing a picture or video that isn’t saved here yet, so it shows nothing.');
-    if (DB.memOnly && !saveErr) warn.push('This browser won’t keep files, so pictures and videos are held only while this page is open. Keep it open: a reload copies them again.');
+    if (!lv && !saveErr && ready > keptN && saveFail) warn.push(saveFail === 'full' ? 'This device is out of space, so some files can’t be saved. They work while this page stays open. Free some space (Settings → General → Storage) to keep them.'
+      : `${ready - keptN} not saved yet: ${toSave.length || saveBusy ? 'trying again…' : 'this browser won’t save them. They work while this page stays open, and copy again after a reload.'}`);
     if (saveErr) warn.push(saveErr);
     if (mediaErr) warn.push(mediaErr);
     $('#wlTap').hidden = !playBlocked;

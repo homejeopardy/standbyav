@@ -340,7 +340,7 @@ One file at a time per screen, in manifest order, only the files the screen hasn
 (database `sav-screen`, store `parts`, key `<id>|<piece number>`), then sends `got`. At `end` it
 puts the pieces together, checks the length and (for files up to 64 MB) that the SHA-256 of the
 file starts with the media id's first 24 hex digits, saves it in store `media` (key = media id),
-deletes the pieces and sends `done`. After a reload or a dropped link, `have` reports the whole
+deletes the pieces and sends `done`. (Since v11 the page shows a file as soon as it is checked, saves it after, and deletes the pieces last; `status` carries `saved` (files kept on the device for good), `saving` and `saveErr`.) After a reload or a dropped link, `have` reports the whole
 pieces saved, and the computer carries on from there. Files already saved are never sent again.
 
 **Flow control.** The computer reads 1 MB at a time and sends 16 KB chunks while the channel's

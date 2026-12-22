@@ -168,7 +168,7 @@ const Wireless = (() => {
       case 'got': if (d.cur && d.cur.id === m.id) { timeSent(d, m.bytes - d.cur.bytes); d.cur.bytes = m.bytes; d.acked = m.bytes; d.waiters.splice(0).forEach(f => f()); emit(); } break;
       case 'done': d.have.set(m.id, metas.get(m.id)?.size ?? m.size ?? 1); if (d.cur?.id === m.id) d.cur = null; emit(); break;
       case 'fail': d.err = m.why || ''; d.have.delete(m.id); if (d.cur?.id === m.id) d.cur = null; d.retries = (d.retries || 0) + 1; if (d.retries < 5) { planQueue(d); pump(d); } emit(); break;
-      case 'status': Object.assign(d, { w: m.w | 0 || d.w, h: m.h | 0 || d.h, fs: !!m.fs }); if ('stream' in m) d.rxs = m.stream || null; emit(); break;
+      case 'status': Object.assign(d, { w: m.w | 0 || d.w, h: m.h | 0 || d.h, fs: !!m.fs }); if ('stream' in m) d.rxs = m.stream || null; if ('saved' in m) { d.saved = m.saved | 0; d.saveErr = String(m.saveErr || ''); } emit(); break;
     }
   }
 
@@ -483,7 +483,7 @@ const Wireless = (() => {
       else { missing.push(f.name); done += d.cur?.id === f.id ? Math.min(f.size, d.cur.bytes) : h; }
     }
     const kind = /iPhone|Android.*Mobile/i.test(d.ua) ? 'Phone' : /iPad|Android|Tablet/i.test(d.ua) ? 'Tablet' : 'Computer';
-    return { id: d.id, kind, live: isStream(d.pid), rxs: d.rxs, err: d.err || '', w: d.w, h: d.h, fs: d.fs, rtc: d.rtc, files: files.length, ready, missing, pct: total ? done / total : 1, rate: rate(d), left: rate(d) > 0 ? (total - done) / rate(d) : 0, cur: d.cur?.name || null, age: Date.now() - d.seen };
+    return { id: d.id, kind, live: isStream(d.pid), rxs: d.rxs, err: d.err || '', w: d.w, h: d.h, fs: d.fs, rtc: d.rtc, files: files.length, ready, missing, pct: total ? done / total : 1, saved: d.saved ?? null, saveErr: d.saveErr || '', rate: rate(d), left: rate(d) > 0 ? (total - done) / rate(d) : 0, cur: d.cur?.name || null, age: Date.now() - d.seen };
   }
 
   function devices(pid) { return devsOf(pid).filter(d => Date.now() - d.seen < GONE_MS || d.rtc === 'connected').map(devInfo); }
@@ -558,7 +558,7 @@ const Wireless = (() => {
     if (!ds.length) return '<p class="muted">No screen has opened the link yet.</p>';
     return ds.map(i => `<div class="wdev ${i.rtc === 'failed' ? 'bad' : i.rtc === 'connected' && (i.live ? i.rxs && i.rxs.w && !i.rxs.err : i.ready === i.files) ? 'ok' : 'wait'}">
       <b>${i.kind}${i.w ? ` · ${i.w}×${i.h}` : ''}${i.fs ? ' · full screen' : ''}</b>
-      <span>${rtcWords(i)}${i.live ? ' · ' + esc(liveWords(i)) : i.files ? ` · media ${i.ready} of ${i.files}` : ' · no media needed'}${i.cur && !i.live ? ` · sending ${esc(i.cur)}${speedWords(i)}` : ''}</span>
+      <span>${rtcWords(i)}${i.live ? ' · ' + esc(liveWords(i)) : i.files ? ` · media ${i.ready} of ${i.files}${i.saved == null ? '' : i.saved >= i.files ? ', all saved on it' : `, ${i.saved} saved on it`}` : ' · no media needed'}${i.cur && !i.live ? ` · sending ${esc(i.cur)}${speedWords(i)}` : ''}</span>
       ${i.files && i.ready < i.files && i.rtc === 'connected' ? `<progress max="1" value="${i.pct.toFixed(3)}"></progress>` : ''}
       ${i.err ? `<span class="warn">${esc(i.err)}</span>` : ''}
       ${i.rtc === 'failed' ? `<span class="warn">The two devices can’t reach each other directly. Put both on the booth router or a phone hotspot. ${i.live ? 'A live stream shows nothing until then.' : 'Text, colour and spotlight cues still work; pictures and videos won’t.'}</span>` : ''}
