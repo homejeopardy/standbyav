@@ -180,8 +180,7 @@ const Wireless = (() => {
     for (const [c] of Model.all(s)) {
       const v = c.visual;
       if (c.kind !== 'video' || !v || v.content !== 'media' || !v.file) continue;
-      const sf = Projection.surfaceOf(v);
-      if (sf && sf.output === pid && !m.has(v.file)) m.set(v.file, v.fileName || v.file);
+      if (Projection.surfacesOf(v).some(x => x.output === pid) && !m.has(v.file)) m.set(v.file, v.fileName || v.file);
     }
     return m;
   }
@@ -457,8 +456,7 @@ const Wireless = (() => {
   Engine.onFire(c => {
     for (const [x] of Model.walk([c])) {
       const v = x.visual; if (x.kind !== 'video' || v?.content !== 'media' || !v.file) continue;
-      const sf = Projection.surfaceOf(v), o = sf && outOf(sf.output); if (!o || o.send === 'stream') continue;
-      for (const d of devsOf(o.id)) if (!hasAll(d, [v.file])) toast(`${o.name}: the wireless screen hasn’t got “${v.fileName || 'the file'}” yet, so it shows nothing`, 5000);
+      for (const o of new Set(Projection.surfacesOf(v).map(s => outOf(s.output)))) if (o && o.send !== 'stream') for (const d of devsOf(o.id)) if (!hasAll(d, [v.file])) toast(`${o.name}: the wireless screen hasn’t got “${v.fileName || 'the file'}” yet, so it shows nothing`, 5000);
     }
   });
 

@@ -80,7 +80,7 @@ const Extras = (() => {
   }
 
   /* ---------- pre-show check ---------- */
-  const usedSurfaces = s => new Set([...Model.all(s)].map(([c]) => c).filter(c => c.kind === 'video').map(c => Projection.surfaceOf(c.visual)?.output).filter(Boolean));
+  const usedSurfaces = s => new Set([...Model.all(s)].map(([c]) => c).filter(c => c.kind === 'video').flatMap(c => Projection.surfacesOf(c.visual).map(x => x.output)).filter(Boolean));
   async function checks() {
     const s = show(), out = [], all = [...Model.all(s)].map(([c]) => c);
     const add = (state, title, detail = '', fix = null) => out.push({ state, title, detail, fix });
@@ -165,7 +165,7 @@ const Extras = (() => {
     let t = '';
     switch (c.kind) {
       case 'sound': { const o = c.sound; t = `Sound ${o.fileName || '(no file)'} at ${db(o.db)}, ${route(o.route)}`; if (o.fadeIn) t += `, fades in ${short(o.fadeIn)}`; if (o.plays === 0) t += ', loops'; else if (o.plays > 1) t += `, plays ${o.plays}×`; if (Model.hasLoop(o)) t += ', vamp'; break; }
-      case 'video': { const v = c.visual, box = Projection.surfaceOf(v); const what = v.content === 'media' ? (v.fileName || '(no file)') : v.content === 'text' ? '“' + (v.text || '').split('\n')[0] + '”' : v.content === 'colour' ? (v.colour === '#000000' ? 'black' : 'colour ' + v.colour) : v.content; t = `Shows ${what}${box ? ' on ' + Model.surfaceLabel(s, box) : ''}`; if (v.fadeIn) t += `, fades in ${short(v.fadeIn)}`; if (v.clearAfter) t += `, clears after ${short(v.clearAfter)}`; break; }
+      case 'video': { const v = c.visual, box = Projection.labels(v); const what = v.content === 'media' ? (v.fileName || '(no file)') : v.content === 'text' ? '“' + (v.text || '').split('\n')[0] + '”' : v.content === 'colour' ? (v.colour === '#000000' ? 'black' : 'colour ' + v.colour) : v.content; t = `Shows ${what}${box ? ' on ' + box : ''}`; if (v.fadeIn) t += `, fades in ${short(v.fadeIn)}`; if (v.clearAfter) t += `, clears after ${short(v.clearAfter)}`; break; }
       case 'fade': { const f = c.fade; t = `Fades ${cue(f.target)} ${f.stop ? 'out and stops it' : [f.changeSound ? 'to ' + db(f.db) : '', f.changePicture ? 'picture to ' + Math.round(f.opacity * 100) + '%' : ''].filter(Boolean).join(', ')} over ${short(f.duration)}`; break; }
       case 'group': t = `${{ all: 'Plays together', playlist: 'Plays in order', random: 'Plays one at random' }[c.mode || 'all']}: ${c.children.length} cue${c.children.length === 1 ? '' : 's'}`; break;
       case 'wait': t = `Waits ${short(c.wait.duration)}`; break;

@@ -305,6 +305,10 @@ footer.status .seg{flex:none}
 .ctxmenu b{font-size:11px;color:var(--dim)}
 /* several selected */
 .insp.multi .mbtns{display:flex;flex-wrap:wrap;gap:8px;column-span:all}
+.boxticks{display:flex;flex-direction:column;align-items:flex-start;gap:5px}
+.boxticks label{display:flex;align-items:center;gap:6px;cursor:pointer}
+.boxticks button{margin-top:3px}
+.insp.multi .mboxes{column-span:all;margin-top:14px;padding-top:12px;border-top:1px solid #33353A;display:flex;flex-direction:column;gap:8px}
 /* find */
 .findlist{display:flex;flex-direction:column;gap:2px;margin-top:10px;max-height:50vh;overflow:auto}
 .findlist button{text-align:left;background:transparent;border-color:transparent;display:flex;gap:8px;align-items:baseline}

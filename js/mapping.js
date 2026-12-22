@@ -143,7 +143,7 @@ const Mapping = (() => {
     };
     $('#delOut').onclick = async () => {
       if (st().outputs.length < 2) return toast('A show needs at least one projector.');
-      if (!(await UI.confirmBox(`Delete “${o.name}” and its ${Projection.boxesOn(o.id).length} box(es)? Video cues on it move to the first box.`))) return;
+      if (!(await UI.confirmBox(`Delete “${o.name}” and its ${Projection.boxesOn(o.id).length} box(es)? Video cues on it move to the first box, unless they show on others too.`))) return;
       UI.snapshot(); Projection.close(o.id);
       deleteBoxes(Projection.boxesOn(o.id).map(s => s.id));
       st().outputs = st().outputs.filter(x => x !== o);
@@ -154,7 +154,11 @@ const Mapping = (() => {
 
   function deleteBoxes(ids) {
     st().surfaces = st().surfaces.filter(s => !ids.includes(s.id));
-    for (const [c] of Model.all(show())) if (c.visual && ids.includes(c.visual.surface)) c.visual.surface = null;
+    for (const [c] of Model.all(show())) {
+      const v = c.visual; if (!v) continue;
+      v.also = (v.also || []).filter(id => !ids.includes(id));
+      if (ids.includes(v.surface)) v.surface = v.also.shift() || null;
+    }
   }
 
   function drawHandles() {

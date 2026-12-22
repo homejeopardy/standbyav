@@ -500,6 +500,7 @@ const UI = (() => {
     syncSel();
     const many = mode === 'edit' && selSet.size > 1;
     ins.innerHTML = mode !== 'edit' ? '' : many ? multiHtml() : c ? Inspector.html(c) : '<div class="iempty">Select a cue to see its settings. Shift-click or ⌘-click to select several.</div>';
+    ins.querySelectorAll('[data-some]').forEach(x => x.indeterminate = true);
     if (c && mode === 'edit' && !many) Inspector.wire(ins.querySelector('.insp'), c);
     body.innerHTML = '<div class="h">ACTIVE CUES</div><div id="playList"></div>'
       + '<div class="h clockh">SHOW CLOCK <button data-clock="edit" title="Name and order the sections">Sections…</button></div><div id="clockBox"></div>';
@@ -677,9 +678,31 @@ const UI = (() => {
 
   /* ---------- cue actions (from the inspector and keys) ---------- */
 
+  /* ---------- which projectors a video cue shows on ---------- */
+  /** Tick boxes for one or more video cues. `act` is the data- attribute's value the inspector listens for. */
+  function boxTicks(cues, act) {
+    const sfs = show.settings.surfaces, on = cues.map(c => new Set(Projection.surfacesOf(c.visual).map(s => s.id)));
+    return `<div class="boxticks">${sfs.map(s => {
+      const n = on.filter(x => x.has(s.id)).length;
+      return `<label><input type="checkbox" data-act="${act}" data-id="${s.id}" ${n === cues.length ? 'checked' : ''} ${n && n < cues.length ? 'data-some' : ''}> ${esc(Model.surfaceLabel(show, s))}${n && n < cues.length ? ` <span class="muted">(${n} of ${cues.length})</span>` : ''}</label>`;
+    }).join('')}<button data-act="${act}" data-id="all" ${on.every(x => x.size === sfs.length) ? 'disabled' : ''}>All screens</button></div>`;
+  }
+  /** Turns a box ('all' = every box) on or off for these cues. A cue always keeps at least one. */
+  function tickBoxes(cues, id, want) {
+    const all = show.settings.surfaces.map(s => s.id);
+    snapshot();
+    for (const c of cues) {
+      const now = new Set(Projection.surfacesOf(c.visual).map(s => s.id));
+      const next = id === 'all' ? all : all.filter(x => x === id ? want : now.has(x));
+      if (!next.length) { if (cues.length === 1) toast('A video cue has to show somewhere. Tick another screen first.', 3500); continue; }
+      c.visual.surface = next[0]; c.visual.also = next.slice(1);
+    }
+    changed(true);
+  }
+
   /* ---------- several cues at once ---------- */
   function multiHtml() {
-    const list = [...Model.walk(show.cues)].map(([c]) => c).filter(c => selSet.has(c.id));
+    const list = [...Model.walk(show.cues)].map(([c]) => c).filter(c => selSet.has(c.id)), vids = list.filter(c => c.kind === 'video');
     return `<div class="insp multi"><div class="ihead"><span class="ititle"><b>${list.length}</b> cues selected</span><div class="itabs"><button class="on">Selection</button></div></div>
       <div class="ipane"><p class="muted" style="column-span:all">${list.slice(0, 12).map(c => esc((c.num ? c.num + ' ' : '') + Model.title(c, show))).join(' · ')}${list.length > 12 ? ' …' : ''}</p>
       <div class="mbtns">
@@ -691,9 +714,11 @@ const UI = (() => {
         <label>Colour <input type="color" data-multi-col value="#6F9BC4"></label><button data-multi="nocolor">Default colour</button>
         ${show.lists.length > 1 ? `<label>Move to <select data-multi-list><option value="">choose a list…</option>${show.lists.map((l, i) => i === show._li ? '' : `<option value="${i}">${esc(l.name)}</option>`).join('')}</select></label>` : ''}
         <button data-multi="del" class="danger">Delete them</button>
-      </div></div></div>`;
+      </div>${vids.length && show.settings.surfaces.length > 1 ? `<div class="mboxes"><b>${vids.length} video cue${vids.length === 1 ? '' : 's'} show${vids.length === 1 ? 's' : ''} on</b>${boxTicks(vids, 'mboxes')}</div>` : ''}</div></div>`;
   }
   $('#inspector').addEventListener('click', e => {
+    const tick = e.target.closest('[data-act="mboxes"]');
+    if (tick) return tickBoxes([...Model.walk(show.cues)].map(([c]) => c).filter(c => selSet.has(c.id) && c.kind === 'video'), tick.dataset.id, tick.checked);
     const b = e.target.closest('[data-multi]'); if (!b) return;
     const a = b.dataset.multi, list = [...Model.walk(show.cues)].map(([c]) => c).filter(c => selSet.has(c.id));
     if (a === 'group') return groupSelected();
@@ -1145,7 +1170,7 @@ const UI = (() => {
     changed, snapshot, render, openShow, home, saveNow, confirmBox, isMissing, checkMissing, openMidi,
     chooseFile(id) { pendingFileFor = id; const c = Model.find(show, id); pickFiles(c.kind === 'sound' ? 'audio/*,video/*' : c.kind === 'midifile' ? '.mid,.midi,audio/midi' : 'video/*,image/*'); },
     deleteCue, duplicate, nudge, outOfGroup, deleteSelected, groupSelected, openRenumber, toggleGroup,
-    get selSet() { return selSet; }, copySel, pasteClip, reveal, brokenWhy, qr
+    get selSet() { return selSet; }, copySel, pasteClip, reveal, brokenWhy, boxTicks, tickBoxes, qr
   };
 })();
 
@@ -1448,7 +1473,9 @@ fetch(url)              talk to a web address</pre>Scripts are JavaScript. The c
     const sfs = show.settings.surfaces;
     let h = '<div class="sec"></div>';
     h += f('Shows', sel(c, 'visual.content', [['media', 'Video or picture'], ['text', 'Text'], ['colour', 'Black or colour'], ['spot', 'Spotlight']]));
-    h += f('On', sfs.length ? sel(c, 'visual.surface', [['', Model.surfaceLabel(show, sfs[0]) + ' (first)']].concat(sfs.slice(1).map(s => [s.id, Model.surfaceLabel(show, s)]))) : '<span class="muted">No boxes yet: open Projection</span>');
+    const on = Projection.surfacesOf(v).map(s => s.id);
+    h += sfs.length > 1 ? f('Shows on', UI.boxTicks([c], 'boxes'), 'wide') : f('Shows on', sfs.length ? esc(Model.surfaceLabel(show, sfs[0])) : '<span class="muted">No boxes yet: open Projection</span>');
+    if (on.length > 1) h += '<p class="muted">They all show it at the same time. The sound plays once, from this computer.</p>';
     if (v.content === 'media') {
       h += fileRow(c, 'visual');
       h += f('Fit', sel(c, 'visual.fit', [['fit', 'Fit (whole picture)'], ['fill', 'Fill (crop edges)'], ['stretch', 'Stretch']]));
@@ -1516,7 +1543,7 @@ fetch(url)              talk to a web address</pre>Scripts are JavaScript. The c
       h += more('shape', 'Shape & Crop', sh);
     }
     h += '<div class="sec"></div>';
-    h += f('Replaces', chk(c, 'visual.replace', 'Fade out what else is on this box') + '<span class="muted">over the fade in</span>');
+    h += f('Replaces', chk(c, 'visual.replace', on.length > 1 ? 'Fade out what else is on these screens' : 'Fade out what else is on this box') + '<span class="muted">over the fade in</span>');
     h += f('Opacity', rng(c, 'visual.opacity', 0, 1, 0.01, 'pct'));
     h += f('Fade in', num(c, 'visual.fadeIn', { min: 0, unit: 's' })) + f('Fade out', num(c, 'visual.fadeOut', { min: 0, unit: 's' }) + '<span class="muted">when stopped</span>');
     h += f('Clear after', num(c, 'visual.clearAfter', { min: 0, unit: 's' }) + '<span class="muted">0 = stays up</span>');
@@ -1649,7 +1676,6 @@ fetch(url)              talk to a web address</pre>Scripts are JavaScript. The c
         case 'boolsel': v = el.value === 'true'; break;
         default: v = el.value;
       }
-      if (k === 'visual.surface' && v === '') v = null;
       if (k === 'fade.target' && v === '') v = null;
       if (k === 'clock' && v === '') v = null;
       if (k === 'ctl.target' && v === '') v = null;
@@ -1743,6 +1769,7 @@ fetch(url)              talk to a web address</pre>Scripts are JavaScript. The c
       if (a === 'resetview') { UI.snapshot(); Object.assign(c.visual, { zoom: 1, x: 0, y: 0, rotate: 0, flipH: false, flipV: false }); liveApply(c, 'visual.zoom'); return UI.changed(true); }
       if (a === 'resetlook') { UI.snapshot(); Object.assign(c.visual, { bright: 1, contrast: 1, sat: 1, tint: null, blur: 0, hue: 0, sepia: 0, invert: 0, vignette: 0 }); return UI.changed(true); }
       if (a === 'tint') { UI.snapshot(); c.visual.tint = b.checked ? '#3060FF' : null; return UI.changed(true); }
+      if (a === 'boxes') return UI.tickBoxes([c], b.dataset.id, b.checked);
       if (a === 'bg') { UI.snapshot(); c.visual.bg = b.checked ? '#000000' : null; return UI.changed(true); }
     });
   }

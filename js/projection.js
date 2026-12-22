@@ -18,7 +18,14 @@ const Projection = (() => {
   const surfaces = () => show()?.settings.surfaces || [];
   const outputs = () => show()?.settings.outputs || [];
   const boxesOn = id => surfaces().filter(s => s.output === id);
-  const surfaceOf = v => (surfaces().find(s => s.id === v.surface) || surfaces()[0] || null);
+  /** Every box a video cue shows on, in the show's order. Deleted boxes don't count; if none are left, the first box. */
+  function surfacesOf(v) {
+    const all = surfaces(), also = v?.also || [];
+    if (!v || (!v.surface && !also.length)) return all.slice(0, 1);
+    const want = new Set(also).add(v.surface || all[0]?.id), found = all.filter(s => want.has(s.id));
+    return found.length ? found : all.slice(0, 1);
+  }
+  const labels = v => surfacesOf(v).map(s => Model.surfaceLabel(show(), s)).join(' and ');
 
   async function loadScreens(ask) {
     if (!('getScreenDetails' in window)) return null;
@@ -79,13 +86,16 @@ const Projection = (() => {
   function items(sfId) {
     const out = [];
     for (const r of Engine.visuals()) {
-      const v = r.cue.visual, sf = surfaceOf(v);
-      if (!sf || sf.id !== sfId) continue;
+      const v = r.cue.visual;
+      if (!surfacesOf(v).some(s => s.id === sfId)) continue;
+      const l = r.vis.left?.get(sfId);   // another cue took this box over
+      const k = !l ? 1 : l.dur > 0 ? 1 - clamp((now() - l.t0) / l.dur, 0, 1) : 0;
+      if (k <= 0) continue;
       if (v.content === 'media' && !r.vis.url) continue;
       if (v.content === 'camera' && !r.vis.stream) continue;
       out.push({ iid: r.iid, content: v.content, url: r.vis.url, file: v.content === 'media' ? v.file : null, run: !r.paused, isMovie: v.isMovie, pos: r.vis.pos ?? null,
         lo: v.start || 0, hi: v.end ?? v.duration ?? null,
-        playing: v.isMovie && !r.vis.ended && !r.paused, opacity: r.vis.opacity, fit: v.fit, text: v.text, textSize: v.textSize,
+        playing: v.isMovie && !r.vis.ended && !r.paused, opacity: r.vis.opacity * k, fit: v.fit, text: v.text, textSize: v.textSize,
         textColor: v.textColor, align: v.align, bg: v.bg, colour: v.colour, spot: r.vis.spot, soft: v.spot.soft,
         view: r.vis.view || { zoom: 1, x: 0, y: 0 }, rotate: v.rotate || 0, flipH: !!v.flipH, flipV: !!v.flipV,
         bright: v.bright ?? 1, contrast: v.contrast ?? 1, sat: v.sat ?? 1, tint: v.tint, tintAmt: v.tintAmt ?? 0.4, rate: v.rate || 1, stream: r.vis.stream || null,
@@ -123,7 +133,7 @@ const Projection = (() => {
   setInterval(() => { if (now() - lastFrame > 30) { lastFrame = now(); frame(); } }, 16);
 
   return {
-    loadScreens, screens, status, frameNow: () => { lastFrame = now(); frame(); }, open, close, isOpen, openAll, setBlackout, surfaceOf,
+    loadScreens, screens, status, frameNow: () => { lastFrame = now(); frame(); }, open, close, isOpen, openAll, setBlackout, surfacesOf, labels,
     get blackout() { return bo.on; },
     get hasScreenAccess() { return !!details; },
     get supported() { return 'getScreenDetails' in window; },

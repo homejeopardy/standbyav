@@ -67,7 +67,7 @@ const Model = {
     return c;
   },
   newVisual(content) {
-    return { content, surface: null, file: null, fileName: '', duration: null, isMovie: false, fit: 'fit',
+    return { content, surface: null, also: [], file: null, fileName: '', duration: null, isMovie: false, fit: 'fit',
       start: 0, end: null, plays: 1, atEnd: 'clear', playSound: true, db: 0, route: 'mains',
       text: content === 'text' ? 'Title' : '', textSize: 0.1, textColor: '#FFFFFF', align: 'center', bg: null,
       colour: '#000000', spot: { x: 0.5, y: 0.5, size: 0.25, soft: 0.5, toX: null, toY: null, toSize: null, moveTime: 0 },
@@ -646,10 +646,17 @@ const Engine = (() => {
       view: { zoom: v.zoom ?? 1, x: v.x || 0, y: v.y || 0 } };
     const d = v.drift;
     if (d && d.time > 0 && (d.zoom != null || d.x != null || d.y != null)) r.vis.drift = { t0: now() - lead, dur: d.time * 1000 };
-    // Replaces the picture in its box: whatever else is up on the same box fades out as this fades in
+    // Replaces the picture in its box: whatever else is up on the same boxes fades out as this fades in
     if (v.replace) {
-      const sf = Projection.surfaceOf(v);
-      for (const o of runs) if (o !== r && o.alive && o.vis && !o.stopping && Projection.surfaceOf(o.cue.visual) === sf) stop(o, v.fadeIn || 0);
+      const mine = new Set(Projection.surfacesOf(v).map(s => s.id));
+      for (const o of runs) {
+        if (o === r || !o.alive || !o.vis || o.stopping) continue;
+        const on = Projection.surfacesOf(o.cue.visual).map(s => s.id).filter(id => !o.vis.left?.has(id)), taken = on.filter(id => mine.has(id));
+        if (!taken.length) continue;
+        if (taken.length === on.length) { stop(o, v.fadeIn || 0); continue; }
+        o.vis.left ||= new Map();   // it's also on other boxes: it leaves these and carries on there
+        for (const id of taken) o.vis.left.set(id, { t0: now(), dur: (v.fadeIn || 0) * 1000 });
+      }
     }
     if (v.content === 'spot') {
       r.vis.spot = { x: v.spot.x, y: v.spot.y, size: v.spot.size };
