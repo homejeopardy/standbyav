@@ -23,30 +23,30 @@ button:disabled{opacity:.35}
 .top #status{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--red);margin-right:6px;flex:none}
 .dot.ok{background:var(--go)}
-.sb{background:var(--panel);border:1px solid var(--line);border-left:6px solid var(--standby);border-radius:14px;padding:10px 12px}
+.sb{flex:none;background:var(--panel);border:1px solid var(--line);border-left:6px solid var(--standby);border-radius:12px;padding:7px 12px}
 .sb .lab{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .sb small{color:var(--dim);font-size:11px;letter-spacing:.08em;font-weight:700}
-.sb .n{font-size:26px;font-weight:750;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sb .n{font-size:20px;font-weight:750;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sb .n b{color:var(--standby);margin-right:10px}
-.sb .notes{color:#E8D49A;font-size:16px;margin-top:4px;white-space:pre-wrap;max-height:4em;overflow:auto}
-.sb .nx{color:var(--dim);font-size:14px;margin-top:6px;display:flex;justify-content:space-between;gap:8px}
+.sb .notes{color:#E8D49A;font-size:15px;margin-top:2px;white-space:pre-wrap;max-height:2.7em;overflow:auto}
+.sb .nx{color:var(--dim);font-size:13px;margin-top:2px;display:flex;justify-content:space-between;gap:8px}
 .sb .nx span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #auto{color:var(--go);font-weight:700;white-space:nowrap}
-#go{min-height:112px;height:16vh;max-height:150px;font-size:60px;font-weight:850;letter-spacing:.04em;color:var(--go);background:#0F0F0F;border:3px solid var(--go);border-radius:22px;flex:none}
+#go{min-height:84px;height:13vh;max-height:130px;font-size:52px;font-weight:850;letter-spacing:.04em;color:var(--go);background:#0F0F0F;border:3px solid var(--go);border-radius:22px;flex:none}
 #go.hit{background:#14361D}
-.row{display:grid;grid-template-columns:1fr 1fr;gap:8px;flex:none}
-.row3{grid-template-columns:1fr 1.2fr 1fr}
+.row{display:grid;grid-template-columns:.8fr 1fr .8fr 1fr 1.15fr;gap:6px;flex:none}
+.row button{padding:4px;font-size:14px;line-height:1.15;min-height:52px}
 #pause.on{border-color:var(--standby);color:var(--standby)}
 #panic{position:relative;overflow:hidden;background:#4A1C1B;border-color:#8A3330;color:#FFD9D6;font-weight:700}
 #panic i{position:absolute;left:0;top:0;bottom:0;width:0;background:#B23A35;transition:none;pointer-events:none}
 #panic span{position:relative}
 #panic.holding i{width:100%;transition:width .5s linear}
 @media (prefers-reduced-motion: reduce){#panic.holding i{transition:none;width:0}#panic.holding{background:#7A2622}}
-.tabs{display:grid;grid-template-columns:1fr 1fr;gap:0;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:3px;flex:none}
-.tabs button{border:0;background:transparent;min-height:40px;padding:8px;border-radius:9px;font-weight:600;color:var(--dim)}
+.tabs{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:0;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:3px;flex:none}
+.tabs button{border:0;background:transparent;min-height:40px;padding:6px 4px;border-radius:9px;font-weight:600;color:var(--dim)}
 .tabs button.on{background:#333;color:var(--ink)}
 .tabs .badge{display:inline-block;min-width:22px;padding:1px 6px;margin-left:6px;border-radius:10px;background:var(--go);color:#0B2914;font-size:13px}
-.tabs .badge:empty{display:none}
+.tabs .badge:empty,[hidden]{display:none!important}
 .panel{flex:1;min-height:120px;overflow:auto;-webkit-overflow-scrolling:touch;background:var(--panel2);border:1px solid var(--line);border-radius:12px;position:relative}
 .lists{display:flex;gap:6px;padding:8px;overflow-x:auto;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--panel2);z-index:2}
 .lists button{min-height:36px;padding:6px 12px;border-radius:18px;white-space:nowrap;font-size:14px}
@@ -61,7 +61,7 @@ button:disabled{opacity:.35}
 .cue .k{color:var(--dim);font-size:12px;flex:none;width:18px;text-align:center}
 .cue.child .ttl{color:#CFCFCF}
 .cue.x{opacity:.45}
-.cue.sb{background:#3A2E12;box-shadow:inset 0 0 0 2px var(--standby)}
+.cue.sb{background:#3A2E12;box-shadow:inset 0 0 0 2px var(--standby);border:0;border-bottom:1px solid #2A2A2A;border-radius:0;padding:6px 10px 6px 0}
 .cue.sb .num{color:var(--standby)}
 .cue.run{background:#173020}
 .cue.run .len{color:var(--go)}
@@ -87,6 +87,36 @@ button:disabled{opacity:.35}
 .empty{color:var(--dim);font-size:15px;text-align:center;padding:24px 12px}
 .view{color:var(--dim);font-size:13px;text-align:center}
 #viewOnly{background:#2B2620;color:#E8D49A;border-radius:10px;padding:6px}
+.ln{position:relative;padding:5px 40px 5px 14px;border-left:4px solid transparent;font:17px/1.45 Georgia,"Times New Roman",serif;color:#EDEDED;overflow-wrap:anywhere}
+.ln.blank{padding-top:0;padding-bottom:0;min-height:14px}
+.ln.caps{color:#E8D49A}
+.ln.focus{background:#2E2612;border-left-color:var(--standby)}
+.ln:active{background:#1E2B3A}
+.ln .plus{position:absolute;right:0;top:0;width:40px;height:34px;display:grid;place-items:center;color:var(--dim);font:600 20px system-ui}
+.can .ln:not(.blank) .plus::before{content:"+"}
+.pills{display:flex;flex-wrap:wrap;gap:6px;padding:4px 0}
+.pill{font:600 14px/1.2 system-ui,-apple-system,sans-serif;min-height:36px;padding:6px 12px;border-radius:18px;border:2px solid var(--pc);background:#1D1D1D;color:var(--ink);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pill b{margin-right:6px}
+.pill.sb{background:var(--standby);color:#2A1E00;border-color:var(--standby)}
+.pill.run{background:var(--go);color:#0B2914;border-color:var(--go)}
+.pill.sel{outline:3px solid var(--blue);outline-offset:1px}
+.pill.wait{border-style:dashed;color:var(--dim)}
+.undo{position:sticky;bottom:0;display:flex;gap:8px;align-items:center;padding:8px 8px 8px 12px;background:#173020;border-top:2px solid var(--go);z-index:3}
+.undo span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#add{flex:1;min-height:0;overflow:auto;background:var(--panel2);border:1px solid var(--blue);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:10px}
+#add .where{color:#E8D49A;font:16px/1.35 Georgia,serif;max-height:2.7em;overflow:hidden}
+#add input,#add textarea{width:100%;font:17px system-ui,sans-serif;color:var(--ink);background:#0E0E0E;border:1px solid var(--line);border-radius:10px;padding:11px;-webkit-user-select:text;user-select:text}
+#add textarea{resize:none;height:64px}
+#add .kinds,#add .acts{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px;flex:none}
+#add .kinds button{min-height:44px;padding:6px}
+#add .kinds button.on{border-color:var(--blue);color:var(--blue);background:#1E2B3A}
+#add #addGo{background:var(--go);color:#0B2914;font-weight:750;border:0}
+#add small{color:var(--dim);font-size:13px}
+#add .err{color:#FFB3AF}
+#add .have{display:flex;flex-direction:column;gap:6px}
+#add .have button{text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:none}
+/* Writing a cue: the rest makes room, so the box stays above the keyboard. GO never goes. */
+#app.adding .sb,#app.adding .tabs,#app.adding .row,#app.adding .panel{display:none}
 </style>
 </head>
 <body>
@@ -98,13 +128,14 @@ button:disabled{opacity:.35}
 </div>
 <div id="app">
   <div class="top"><span style="display:flex;align-items:center;min-width:0"><span class="dot" id="dot"></span><span id="status">Connecting…</span></span><button id="leave" style="padding:4px 10px;font-size:13px;min-height:32px">Leave</button></div>
-  <div class="sb"><div class="lab"><small>STANDING BY</small><small id="listName"></small></div><div class="n" id="sbName">—</div><div class="notes" id="sbNotes"></div><div class="nx"><span id="next"></span><span id="auto"></span></div></div>
   <button id="go">GO</button>
-  <div class="row row3"><button id="prev">◀ Back</button><button id="pause">Pause all</button><button id="nextBtn">Next ▶</button></div>
-  <div class="row"><button id="fadeAll">Fade out all</button><button id="panic"><i></i><span>Panic (hold)</span></button></div>
+  <div class="sb"><div class="lab"><small>STANDING BY</small><small id="listName"></small></div><div class="n" id="sbName">—</div><div class="notes" id="sbNotes"></div><div class="nx"><span id="next"></span><span id="auto"></span></div></div>
   <div class="view" id="viewOnly" hidden>This computer allows watching only: the buttons are off.</div>
-  <div class="tabs"><button id="tabCues" class="on">Cue list</button><button id="tabPlay">Playing<span class="badge" id="nPlay"></span></button></div>
+  <div class="tabs"><button id="tabScript" hidden>Script</button><button id="tabCues" class="on">Cue list</button><button id="tabPlay">Playing<span class="badge" id="nPlay"></span></button></div>
+  <div class="panel" id="script" hidden></div>
   <div class="panel" id="panel"></div>
+  <div id="add" hidden></div>
+  <div class="row"><button id="prev" aria-label="Back one cue">◀<br>Back</button><button id="pause">Pause all</button><button id="nextBtn" aria-label="Skip to the next cue">▶<br>Next</button><button id="fadeAll">Fade out all</button><button id="panic"><i></i><span>Panic (hold)</span></button></div>
 </div>
 <script src="js/relay.js?v=2"></script>
 <script>
@@ -123,7 +154,10 @@ const colourOf = r => r.c || (KIND[r.k] || [, '#888'])[1];
 
 let link = null, last = null, lastAt = 0, wake = null;
 let cues = [], cueSig = '', lists = [], parts = null;   // the cue list, put together from its parts
-let tab = 'cues', viewLi = null, picked = null, openGroups = new Set(), lastSb = null, touchedAt = 0;
+let tab = 'cues', tabChosen = false, viewLi = null, picked = null, openGroups = new Set(), lastSb = null, touchedAt = 0;
+
+let script = [], scriptSig = '', sParts = null, scriptAsked = 0;   // the show's script, one string a line
+let marks = new Map(), scriptPicked = null, pending = null, undoable = null, addLine = null;
 
 function fmt(s) { if (s == null) return ''; s = Math.max(0, s); const m = Math.floor(s / 60); return m + ':' + String(Math.floor(s % 60)).padStart(2, '0'); }
 const lenText = l => l == null ? '' : typeof l === 'number' ? (l < 60 ? (l % 1 ? l.toFixed(1) : l) + 's' : fmt(l)) : l;
@@ -133,21 +167,35 @@ function join(room) {
   localStorage.setItem('sav-remote-room', room);
   history.replaceState(null, '', location.pathname);
   $('#join').style.display = 'none'; $('#app').style.display = 'flex';
-  link = Relay.join(room, onMessage, ok => { if (link && ok) hello(); status(); }, { subs: ['state', 'cues'] });
+  link = Relay.join(room, onMessage, ok => { if (link && ok) hello(); status(); }, { subs: ['state', 'cues', 'script'] });
   setInterval(() => { if (link?.connected) hello(); }, 5000);
   setInterval(status, 1000);
   setInterval(tickLive, 200);
+  setInterval(tryPending, 500);
   keepAwake();
   draw();
 }
-const hello = () => link.send('hello', { phone, sig: cueSig });
+const hello = () => link.send('hello', { phone, sig: cueSig, ssig: scriptSig });
 function keepAwake() { navigator.wakeLock?.request('screen').then(w => wake = w).catch(() => { }); }
 
 function onMessage(type, m) {
   if (type === 'state') {
     last = m; lastAt = Date.now();
     if (m.sig && m.sig !== cueSig && (!parts || parts.sig !== m.sig) && Date.now() - (onMessage.asked || 0) > 3000) { onMessage.asked = Date.now(); link.send('cmd', { action: 'cues', phone }); }
+    if (m.script !== undefined && m.script !== scriptSig) {
+      if (!m.script) { script = []; scriptSig = ''; sParts = null; buildScript(); }
+      else if (Date.now() - scriptAsked > 6000) { scriptAsked = Date.now(); link.send('cmd', { action: 'script', phone }); }
+    }
     draw();
+  } else if (type === 'script') {
+    if (m.sig === scriptSig) return;
+    if (!sParts || sParts.sig !== m.sig) sParts = { sig: m.sig, of: m.of, got: new Map() };
+    sParts.got.set(m.part, m.lines);
+    if (sParts.got.size === sParts.of) {
+      script = []; for (let i = 0; i < sParts.of; i++) script.push(...sParts.got.get(i));
+      scriptSig = sParts.sig; sParts = null; closeAdd();
+      buildScript(); drawMarks(); revealScript(false);
+    }
   } else if (type === 'cues') {
     if (m.sig === cueSig) return;
     if (!parts || parts.sig !== m.sig) parts = { sig: m.sig, of: m.of, got: new Map(), lists: m.lists };
@@ -156,7 +204,9 @@ function onMessage(type, m) {
       cues = []; for (let i = 0; i < parts.of; i++) cues.push(...parts.got.get(i));
       cueSig = parts.sig; lists = parts.lists || []; parts = null;
       if (picked && !cues.some(c => c.i === picked)) picked = null;
-      drawPanel();
+      if (scriptPicked && !cues.some(c => c.i === scriptPicked)) scriptPicked = null;
+      if (pending && cues.some(c => c.i === pending.id)) { undoable = pending.undo ? { id: pending.id, name: pending.name } : null; pending = null; if (undoable) setTimeout(u => { if (undoable === u) { undoable = null; drawMarks(); } }, 8000, undoable); }
+      drawPanel(); drawMarks();
     }
   }
 }
@@ -182,11 +232,17 @@ function draw() {
   const view = s.control === false;
   $('#viewOnly').hidden = !view;
   for (const b of ['#go', '#prev', '#pause', '#nextBtn', '#fadeAll', '#panic']) $(b).disabled = view;
-  if (view) picked = null;
+  if (view) { picked = null; scriptPicked = null; closeAdd(); }
+  // The Script tab is there when the computer has scripts at all; it opens first when the show has one
+  $('#tabScript').hidden = s.script === undefined;
+  if (s.script === undefined && tab === 'script') setTab('cues');
+  if (s.script && !tabChosen) { tabChosen = true; setTab('script'); }
+  if (!s.edit) closeAdd();
+  drawMarks();
   $('#nPlay').textContent = s.playing?.length || '';
   // Follow the standby in the list, unless the operator is scrolling it
   const sb = s.standby?.id || null;
-  if (sb !== lastSb) { lastSb = sb; if (viewLi == null || viewLi === s.li) { drawPanel(); if (Date.now() - touchedAt > 4000) reveal(sb); return; } }
+  if (sb !== lastSb) { lastSb = sb; if (tab === 'script' && Date.now() - touchedAt > 4000) revealScript(); if (viewLi == null || viewLi === s.li) { drawPanel(); if (Date.now() - touchedAt > 4000) reveal(sb); return; } }
   drawPanel(false);
 }
 
@@ -251,8 +307,126 @@ function reveal(id) {
   el.scrollIntoView({ block: 'center', behavior: reduce.matches ? 'auto' : 'smooth' });
 }
 
+/* ---------- the script ---------- */
+
+const looksCaps = t => t.length < 40 && /[A-Z]/.test(t) && t === t.toUpperCase();   // a character's name or a heading
+
+/** Draws the script's lines. Their cues are put in by drawMarks, so a GO never redraws the whole script. */
+function buildScript() {
+  marks = new Map();
+  $('#script').innerHTML = script.map((t, i) => `<div class="ln${t ? '' : ' blank'}${looksCaps(t) ? ' caps' : ''}" data-ln="${i}"><div class="pills" hidden></div>${esc(t)}<span class="plus"></span></div>`).join('')
+    + '<div id="sFoot"></div>';
+}
+
+/** The cues of the list on the computer's screen. */
+const liveCues = () => cues.filter(c => c.l === (last?.li ?? 0));
+
+/** The line to look at: where the standby cue is, or the nearest placed cue before it. */
+function focusLine() {
+  const l = liveCues(); let line = null;
+  for (const c of l) { if (c.s != null) line = c.s; if (c.i === last?.standby?.id) return line; }
+  return null;
+}
+
+const canEdit = () => !!last?.edit && last.control !== false;
+let footSig = '', focusEl = null;
+function drawMarks() {
+  if (tab !== 'script') return;
+  const S = $('#script'), s = last || {};
+  if (!script.length) {
+    const t = s.open === false ? 'No show open' : s.script ? 'Loading the script…' : '<b>This show has no script yet</b><br><br>On the Mac, open Standby AV, click <b>Script</b> above the cue list, then <b>Import Script…</b> and choose a PDF, Word or text file. It will show up here.';
+    if (S.dataset.empty !== t) { S.dataset.empty = t; S.innerHTML = `<div class="empty">${t}</div>`; footSig = ''; }
+    return;
+  }
+  delete S.dataset.empty;
+  S.classList.toggle('can', canEdit());
+  const by = new Map(), running = new Set((s.playing || []).map(p => p.id));
+  const put = (line, html) => { const l = Math.min(line, script.length - 1); by.set(l, (by.get(l) || '') + html); };
+  for (const c of liveCues()) if (c.s != null)
+    put(c.s, `<button class="pill ${c.i === s.standby?.id ? 'sb' : running.has(c.i) ? 'run' : ''} ${c.i === scriptPicked ? 'sel' : ''}" data-pill="${esc(c.i)}" style="--pc:${esc(colourOf(c))}"><b>${esc(c.n || '–')}</b>${esc(c.t)}</button>`);
+  if (pending) put(pending.line, `<span class="pill wait" style="--pc:var(--dim)">Adding ${esc(pending.name)}…</span>`);
+  for (const [l, html] of by) if (marks.get(l) !== html) setMark(l, html);
+  for (const l of marks.keys()) if (!by.has(l)) setMark(l, '');
+  marks = by;
+  const f = focusLine(), el = f == null ? null : S.querySelector(`[data-ln="${f}"]`);
+  if (el !== focusEl) { focusEl?.classList.remove('focus'); el?.classList.add('focus'); focusEl = el; }
+  const c = scriptPicked && cues.find(x => x.i === scriptPicked);
+  const foot = c ? `<div class="pick"><span class="pt">${c.d ? 'Its group: ' : ''}<b>${esc(c.n)}</b> ${esc(c.t)}</span>${canEdit() ? '<button data-s="out">Take out</button>' : ''}<button id="pickGo" data-s="sb">Stand by</button><button data-s="x" aria-label="Cancel">✕</button></div>`
+    : undoable ? `<div class="undo"><span>Added ${esc(undoable.name)}</span><button data-s="undo">Undo</button></div>` : '';
+  const box = $('#sFoot');
+  if (box && (foot !== footSig || !box.innerHTML !== !foot)) { footSig = foot; box.outerHTML = foot ? foot.replace('<div', '<div id="sFoot"') : '<div id="sFoot"></div>'; }
+}
+function setMark(l, html) { const p = $('#script').querySelector(`[data-ln="${l}"] .pills`); if (p) { p.innerHTML = html; p.hidden = !html; } }
+
+function revealScript(smooth = true) {
+  const f = focusLine(), el = f != null && $('#script').querySelector(`[data-ln="${f}"]`);
+  if (el) el.scrollIntoView({ block: 'center', behavior: reduce.matches || !smooth ? 'auto' : 'smooth' });
+}
+
+/* ---------- adding a cue on a line ---------- */
+
+let addKind = 'memo';
+const newId = () => { const b = crypto.getRandomValues(new Uint8Array(16)); b[6] = b[6] & 15 | 64; b[8] = b[8] & 63 | 128; const h = [...b].map(x => x.toString(16).padStart(2, '0')).join(''); return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`; };
+
+function openAdd(line, again) {
+  if (pending) return;
+  addLine = line; scriptPicked = null; undoable = null; addKind = again?.kind || 'memo';
+  const own = liveCues().slice().sort((a, b) => (a.s != null) - (b.s != null));
+  $('#add').innerHTML = `${again ? '<div class="err">The Mac didn’t answer, so the cue wasn’t added. Try again.</div>' : ''}<div class="where">${esc(script[line] || 'A blank line')}</div>
+    <input id="addName" maxlength="120" placeholder="What happens? e.g. Lights down" autocomplete="off" value="${esc(again?.name)}">
+    <div class="kinds"><button data-kind="memo">Note</button><button data-kind="sound">Sound</button><button data-kind="video">Picture</button></div>
+    <small id="kindHelp"></small>
+    <textarea id="addNotes" maxlength="1000" placeholder="Notes (you can leave this empty)">${esc(again?.notes)}</textarea>
+    <div class="acts"><button id="addX">Cancel</button><button id="addGo">Add cue</button></div>
+    ${own.length ? `<small>Or put a cue you already have on this line:</small><div class="have">${own.map(c => `<button data-have="${esc(c.i)}"><b>${esc(c.n || '–')}</b> ${esc(c.t)}${c.s != null ? ' <small>(moves it here)</small>' : ''}</button>`).join('')}</div>` : ''}`;
+  showKind();
+  $('#add').hidden = false; $('#app').classList.add('adding'); $('#add').scrollTop = 0;
+  $('#addName').focus();
+}
+function showKind() {
+  for (const b of document.querySelectorAll('[data-kind]')) b.classList.toggle('on', b.dataset.kind === addKind);
+  $('#kindHelp').textContent = addKind === 'memo' ? 'A reminder to call something. It plays nothing.' : `Choose the ${addKind === 'sound' ? 'sound' : 'picture or video'} file later, on the Mac. Until then it plays nothing.`;
+}
+function closeAdd() { if (addLine == null) return; addLine = null; $('#add').hidden = true; $('#add').innerHTML = ''; $('#app').classList.remove('adding'); drawMarks(); }
+
+/** The phone picks the new cue's id, so asking again (if a message was lost) never adds it twice. */
+function tryPending() {
+  if (!pending || Date.now() - pending.at < 2000) return;
+  if (pending.tries >= 4) { const p = pending; pending = null; if (tab === 'script' && canEdit()) openAdd(p.line, p); else drawMarks(); return; }
+  pending.at = Date.now(); pending.tries++;
+  link.send('cmd', { action: 'addCue', phone, id: pending.id, line: pending.line, kind: pending.kind, name: pending.name, notes: pending.notes, script: scriptSig });
+}
+$('#add').onclick = e => {
+  const k = e.target.closest('[data-kind]'); if (k) { addKind = k.dataset.kind; showKind(); return; }
+  if (e.target.closest('#addX')) { closeAdd(); return; }
+  const h = e.target.closest('[data-have]'); if (h) { cmd('placeCue', { id: h.dataset.have, line: addLine, script: scriptSig }); closeAdd(); return; }
+  if (e.target.closest('#addGo')) {
+    const name = $('#addName').value.trim(); if (!name) { $('#addName').focus(); return; }
+    pending = { id: newId(), line: addLine, kind: addKind, name, notes: $('#addNotes').value.trim(), at: 0, tries: 0, undo: true };
+    navigator.vibrate?.(15); closeAdd(); tryPending(); drawMarks();
+  }
+};
+$('#script').onclick = e => {
+  const b = e.target.closest('[data-s]');
+  if (b) {
+    if (b.dataset.s === 'sb') { cmd('standby', { id: scriptPicked }); touchedAt = 0; }
+    if (b.dataset.s === 'out') cmd('placeCue', { id: scriptPicked, script: scriptSig });
+    if (b.dataset.s === 'undo' && undoable) { cmd('removeCue', { id: undoable.id }); undoable = null; }
+    scriptPicked = null; drawMarks(); return;
+  }
+  const p = e.target.closest('[data-pill]'); if (p) { if (last?.control !== false) { scriptPicked = scriptPicked === p.dataset.pill ? null : p.dataset.pill; drawMarks(); } return; }
+  const l = e.target.closest('[data-ln]'); if (l && script[l.dataset.ln] && canEdit()) openAdd(+l.dataset.ln);
+};
+
+function setTab(t) {
+  tab = t; if (t !== 'cues') picked = null; if (t !== 'script') { scriptPicked = null; closeAdd(); }
+  for (const [id, n] of [['#tabScript', 'script'], ['#tabCues', 'cues'], ['#tabPlay', 'play']]) $(id).classList.toggle('on', n === t);
+  $('#script').hidden = t !== 'script'; $('#panel').hidden = t === 'script';
+  if (t === 'script') { drawMarks(); revealScript(false); } else { drawPanel(); if (t === 'cues') reveal(last?.standby?.id); }
+}
+
 const cmd = (action, extra) => { if (!link) return; link.send('cmd', Object.assign({ action, phone }, extra)); navigator.vibrate?.(15); };
-$('#go').onclick = () => { cmd('go'); $('#go').classList.add('hit'); setTimeout(() => $('#go').classList.remove('hit'), 180); };
+$('#go').onclick = () => { touchedAt = 0; cmd('go'); $('#go').classList.add('hit'); setTimeout(() => $('#go').classList.remove('hit'), 180); };
 $('#prev').onclick = () => cmd('prev');
 $('#nextBtn').onclick = () => cmd('next');
 $('#pause').onclick = () => cmd(last?.paused ? 'resumeAll' : 'pauseAll');
@@ -268,9 +442,9 @@ $('#panic').addEventListener('pointerdown', e => {
 for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) $('#panic').addEventListener(ev, () => { if (panicT) panicOff(); });
 $('#panic').oncontextmenu = e => e.preventDefault();
 
-$('#tabCues').onclick = () => { tab = 'cues'; $('#tabCues').classList.add('on'); $('#tabPlay').classList.remove('on'); drawPanel(); reveal(last?.standby?.id); };
-$('#tabPlay').onclick = () => { tab = 'play'; $('#tabPlay').classList.add('on'); $('#tabCues').classList.remove('on'); picked = null; drawPanel(); };
-$('#panel').addEventListener('scroll', () => { touchedAt = Date.now(); }, { passive: true });
+for (const [id, t] of [['#tabScript', 'script'], ['#tabCues', 'cues'], ['#tabPlay', 'play']]) $(id).onclick = () => { tabChosen = true; setTab(t); };
+// Following the standby waits while a finger is moving the list (a scroll of our own doesn't count)
+for (const p of ['#panel', '#script']) for (const ev of ['touchmove', 'wheel', 'pointerdown']) $(p).addEventListener(ev, () => { touchedAt = Date.now(); }, { passive: true });
 $('#panel').onclick = e => {
   const lb = e.target.closest('[data-li]'); if (lb) { viewLi = +lb.dataset.li === last?.li ? null : +lb.dataset.li; picked = null; drawPanel(); return; }
   const tg = e.target.closest('[data-tg]'); if (tg) { const id = tg.dataset.tg; openGroups.has(id) ? openGroups.delete(id) : openGroups.add(id); drawPanel(); return; }

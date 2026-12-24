@@ -45,7 +45,7 @@ logged). The brokers accept more, but their exact limits for public use aren't p
 well clear. Anything that can be big (the cue list) is split into parts; media never goes over MQTT.
 
 **Subscriptions.** A device subscribes to `standby-av/v1/<ROOM>/` + each of its filters:
-the computer to `#` (remote) or `p/+/up` (wireless); a phone to `state` and `cues`;
+the computer to `#` (remote) or `p/+/up` (wireless); a phone to `state`, `cues` and `script`;
 a wireless screen to `p/<projector id>/down`.
 
 ---
@@ -81,6 +81,13 @@ A phone not heard from for 15 s no longer counts as joined.
 | `list` | `li` | switch the computer's cue list on screen to list number `li` (0-based) |
 | `pauseCue` / `resumeCue` / `stopCue` | `iid` | pause / carry on / stop (with its own fade-out) one playing cue; `iid` comes from `state.playing` |
 | `cues` | | send the cue list again (allowed in watch-only mode) |
+| `script` | | send the script again (allowed in watch-only mode) |
+| `addCue` | `id` (a UUID the phone picks), `line`, `kind` (`memo`, `sound`, `video`), `name`, `notes`, `script` | add a cue on that script line. Sent again until the cue shows up in the list; the same `id` is only added once |
+| `placeCue` | `id`, `line` (left out = take it out of the script), `script` | put a cue on a script line |
+| `removeCue` | `id` | take away a cue that was added from a phone |
+
+`script` in those is the signature of the script the phone sees; they're ignored if it isn't the current one.
+Only the Mac app has scripts (0.6.7 on). The website sends no `state.script`, and the phone then shows no Script tab.
 
 With "Its buttons work" off (watch-only), the computer ignores every action except `cues`;
 `state.control` is then `false` and the phone greys its buttons out.
@@ -106,12 +113,18 @@ while something plays or an auto-follow counts down, otherwise every 3 s:
   ],
   "paused": false,          // anything paused
   "auto": 2.4,              // seconds until the standby cue starts by itself, or null
-  "control": true           // false = watch only
+  "control": true,          // false = watch only
+  "script": "9k2l1a",       // Mac app only: signature of the script, "" if the show has none
+  "edit": true              // Mac app only: cues can be added (not locked, not watch only)
 }
 ```
 
 `el` is seconds elapsed (or of delay, when `delay` is true), `tot` the total if known, else `null`.
 The phone counts `el` and `auto` on by itself between messages. With no show open: `{ "open": false, "control": … }`.
+
+**`script`** (Mac app only), when a phone's `hello` has an `ssig` that isn't the current one, or on `cmd`
+`script`: `{ "sig": "9k2l1a", "part": 0, "of": 3, "lines": ["…", …] }`, at most 24 KB of lines a part.
+In `cues`, a cue placed in the script has `s`, its line number (from 0).
 
 **`cues`**: the whole show's cue lists, sent when they change (checked every second), when a
 phone's `hello` has an old `sig`, and on `cmd cues`. Split into parts of at most 24 KB of cues:
