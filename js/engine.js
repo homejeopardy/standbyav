@@ -222,7 +222,7 @@ const Engine = (() => {
   let prepared = new Map();     // cue id -> prepared sound handle
   let loadAt = 0;               // "load to time": GO starts the standby cue this many seconds in
   // Whether GO stands by the next cue (this computer). Off: it stays on the cue it fired.
-  let goAdvances = false; try { goAdvances = localStorage.getItem('sav-go-next') === '1'; } catch (e) { }
+  let goAdvances = true; try { goAdvances = localStorage.getItem('sav-go-next') !== '0'; } catch (e) { }
   let goneCue = null;           // the cue GO fired last, until something is stood by
   const standbyGone = () => !!goneCue && goneCue === standby;
   const played = new Map();     // random groups: group id -> child ids already played this round

@@ -23,7 +23,7 @@ button:disabled{opacity:.35}
 .top #status{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--red);margin-right:6px;flex:none}
 .dot.ok{background:var(--go)}
-.sb{flex:none;background:var(--panel);border:1px solid var(--line);border-left:6px solid var(--standby);border-radius:12px;padding:7px 12px}
+.sb{flex:none;cursor:pointer;background:var(--panel);border:1px solid var(--line);border-left:6px solid var(--standby);border-radius:12px;padding:7px 12px}
 .sb .lab{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .sb small{color:var(--dim);font-size:11px;letter-spacing:.08em;font-weight:700}
 .sb .n{font-size:20px;font-weight:750;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -129,7 +129,7 @@ button:disabled{opacity:.35}
 <div id="app">
   <div class="top"><span style="display:flex;align-items:center;min-width:0"><span class="dot" id="dot"></span><span id="status">Connecting…</span></span><button id="leave" style="padding:4px 10px;font-size:13px;min-height:32px">Leave</button></div>
   <button id="go">GO</button>
-  <div class="sb"><div class="lab"><small id="sbLab">STANDING BY</small><small id="listName"></small></div><div class="n" id="sbName">—</div><div class="notes" id="sbNotes"></div><div class="nx"><span id="next"></span><span id="auto"></span></div></div>
+  <div class="sb" role="button" tabindex="0" aria-label="Show the standby cue in the list" title="Tap to go to this cue"><div class="lab"><small id="sbLab">STANDING BY</small><small id="listName"></small></div><div class="n" id="sbName">—</div><div class="notes" id="sbNotes"></div><div class="nx"><span id="next"></span><span id="auto"></span></div></div>
   <div class="view" id="viewOnly" hidden>This computer allows watching only: the buttons are off.</div>
   <div class="tabs"><button id="tabScript" hidden>Script</button><button id="tabCues" class="on">Cue list</button><button id="tabPlay">Playing<span class="badge" id="nPlay"></span></button></div>
   <div class="panel" id="script" hidden></div>
@@ -154,7 +154,7 @@ const colourOf = r => r.c || (KIND[r.k] || [, '#888'])[1];
 
 let link = null, last = null, lastAt = 0, wake = null;
 let cues = [], cueSig = '', lists = [], parts = null;   // the cue list, put together from its parts
-let tab = 'cues', tabChosen = false, viewLi = null, picked = null, openGroups = new Set(), lastSb = null, touchedAt = 0;
+let tab = 'cues', tabChosen = false, viewLi = null, picked = null, openGroups = new Set(), seen = { cues: false, script: false };
 
 let script = [], scriptSig = '', sParts = null, scriptAsked = 0;   // the show's script, one string a line
 let marks = new Map(), scriptPicked = null, pending = null, undoable = null, addLine = null;
@@ -194,7 +194,7 @@ function onMessage(type, m) {
     if (sParts.got.size === sParts.of) {
       script = []; for (let i = 0; i < sParts.of; i++) script.push(...sParts.got.get(i));
       scriptSig = sParts.sig; sParts = null; closeAdd();
-      buildScript(); drawMarks(); revealScript(false);
+      buildScript(); drawMarks(); seen.script = false; firstLook();
     }
   } else if (type === 'cues') {
     if (m.sig === cueSig) return;
@@ -206,7 +206,7 @@ function onMessage(type, m) {
       if (picked && !cues.some(c => c.i === picked)) picked = null;
       if (scriptPicked && !cues.some(c => c.i === scriptPicked)) scriptPicked = null;
       if (pending && cues.some(c => c.i === pending.id)) { undoable = pending.undo ? { id: pending.id, name: pending.name } : null; pending = null; if (undoable) setTimeout(u => { if (undoable === u) { undoable = null; drawMarks(); } }, 8000, undoable); }
-      drawPanel(); drawMarks();
+      drawPanel(); drawMarks(); firstLook();
     }
   }
 }
@@ -241,10 +241,15 @@ function draw() {
   if (!s.edit) closeAdd();
   drawMarks();
   $('#nPlay').textContent = s.playing?.length || '';
-  // Follow the standby in the list, unless the operator is scrolling it
-  const sb = s.standby?.id || null;
-  if (sb !== lastSb) { lastSb = sb; if (tab === 'script' && Date.now() - touchedAt > 4000) revealScript(); if (viewLi == null || viewLi === s.li) { drawPanel(); if (Date.now() - touchedAt > 4000) reveal(sb); return; } }
   drawPanel(false);
+  firstLook();
+}
+
+/** Nothing scrolls by itself during the show. Only the first time a list or script is there
+    does it open at the standby cue; after that, tapping the standby box goes to it. */
+function firstLook() {
+  if (tab === 'script' && !seen.script && script.length && focusLine() != null) { seen.script = true; revealScript(false); }
+  if (tab === 'cues' && !seen.cues && last?.standby && document.querySelector('.cue')) { seen.cues = true; reveal(last.standby.id, false); }
 }
 
 /* Things that count down between messages: the auto-follow and the playing bars. */
@@ -303,9 +308,9 @@ function playingHtml() {
 }
 
 /** Scrolls a cue into the middle of the list. */
-function reveal(id) {
+function reveal(id, smooth = true) {
   const el = id && document.querySelector(`.cue[data-id="${CSS.escape(id)}"]`); if (!el) return;
-  el.scrollIntoView({ block: 'center', behavior: reduce.matches ? 'auto' : 'smooth' });
+  el.scrollIntoView({ block: 'center', behavior: reduce.matches || !smooth ? 'auto' : 'smooth' });
 }
 
 /* ---------- the script ---------- */
@@ -410,7 +415,7 @@ $('#add').onclick = e => {
 $('#script').onclick = e => {
   const b = e.target.closest('[data-s]');
   if (b) {
-    if (b.dataset.s === 'sb') { cmd('standby', { id: scriptPicked }); touchedAt = 0; }
+    if (b.dataset.s === 'sb') { cmd('standby', { id: scriptPicked }); }
     if (b.dataset.s === 'out') cmd('placeCue', { id: scriptPicked, script: scriptSig });
     if (b.dataset.s === 'undo' && undoable) { cmd('removeCue', { id: undoable.id }); undoable = null; }
     scriptPicked = null; drawMarks(); return;
@@ -427,7 +432,13 @@ function setTab(t) {
 }
 
 const cmd = (action, extra) => { if (!link) return; link.send('cmd', Object.assign({ action, phone }, extra)); navigator.vibrate?.(15); };
-$('#go').onclick = () => { touchedAt = 0; cmd('go'); $('#go').classList.add('hit'); setTimeout(() => $('#go').classList.remove('hit'), 180); };
+$('.sb').onclick = () => {
+  if (tab === 'script' && focusLine() != null) { revealScript(); return; }
+  if (viewLi != null) { viewLi = null; drawPanel(); }
+  if (tab !== 'cues') setTab('cues');
+  reveal(last?.standby?.id);
+};
+$('#go').onclick = () => { cmd('go'); $('#go').classList.add('hit'); setTimeout(() => $('#go').classList.remove('hit'), 180); };
 $('#prev').onclick = () => cmd('prev');
 $('#nextBtn').onclick = () => cmd('next');
 $('#pause').onclick = () => cmd(last?.paused ? 'resumeAll' : 'pauseAll');
@@ -444,16 +455,14 @@ for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) $('#panic').add
 $('#panic').oncontextmenu = e => e.preventDefault();
 
 for (const [id, t] of [['#tabScript', 'script'], ['#tabCues', 'cues'], ['#tabPlay', 'play']]) $(id).onclick = () => { tabChosen = true; setTab(t); };
-// Following the standby waits while a finger is moving the list (a scroll of our own doesn't count)
-for (const p of ['#panel', '#script']) for (const ev of ['touchmove', 'wheel', 'pointerdown']) $(p).addEventListener(ev, () => { touchedAt = Date.now(); }, { passive: true });
 $('#panel').onclick = e => {
   const lb = e.target.closest('[data-li]'); if (lb) { viewLi = +lb.dataset.li === last?.li ? null : +lb.dataset.li; picked = null; drawPanel(); return; }
   const tg = e.target.closest('[data-tg]'); if (tg) { const id = tg.dataset.tg; openGroups.has(id) ? openGroups.delete(id) : openGroups.add(id); drawPanel(); return; }
-  if (e.target.closest('#pickGo')) { cmd('standby', { id: picked }); picked = null; viewLi = null; touchedAt = 0; drawPanel(); return; }
+  if (e.target.closest('#pickGo')) { cmd('standby', { id: picked }); picked = null; viewLi = null; drawPanel(); return; }
   if (e.target.closest('#pickX')) { picked = null; drawPanel(); return; }
   const pp = e.target.closest('[data-pp]'); if (pp) { const p = last?.playing.find(x => x.iid === pp.dataset.pp); cmd(p?.paused ? 'resumeCue' : 'pauseCue', { iid: pp.dataset.pp }); return; }
   const st = e.target.closest('[data-stop]'); if (st) { cmd('stopCue', { iid: st.dataset.stop }); return; }
-  const row = e.target.closest('.cue'); if (row && last?.control !== false) { picked = picked === row.dataset.id ? null : row.dataset.id; touchedAt = Date.now(); drawPanel(); }
+  const row = e.target.closest('.cue'); if (row && last?.control !== false) { picked = picked === row.dataset.id ? null : row.dataset.id; drawPanel(); }
 };
 $('#leave').onclick = () => { localStorage.removeItem('sav-remote-room'); location.reload(); };
 $('#joinBtn').onclick = () => join($('#code').value);
