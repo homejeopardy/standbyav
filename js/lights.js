@@ -28,7 +28,7 @@ const Lights = (() => {
   /** What every position's light is showing right now. */
   function state() {
     const s = show(); if (!s) return [];
-    const sb = Engine.standby && Model.find(s, Engine.standby), t = Date.now();
+    const sb = !Engine.standbyGone && Engine.standby && Model.find(s, Engine.standby), t = Date.now();
     return positions().map(p => {
       const g = go.get(p.id);
       if (g && g.until > t) return { id: p.id, name: p.name, state: 'go', cue: info(g.cue) };

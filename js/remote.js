@@ -80,7 +80,7 @@ const Remote = (() => {
         el: Math.round((t.elapsed || 0) * 10) / 10, tot: t.total ?? null, loop: !!t.loop, paused: !!r.paused, delay: r.state === 'delay', stopping: !!r.stopping };
     });
     return { open: true, show: show.name, list: show.lists.length > 1 ? show.lists[show._li].name : '', li: show._li, sig: cueSig,
-      standby: sb ? Object.assign(label(sb), { notes: sb.notes || '' }) : null,
+      standby: sb ? Object.assign(label(sb), { notes: sb.notes || '' }, Engine.standbyGone ? { gone: true } : {}) : null,
       next: label(nx), playing, paused: Engine.anyPaused, auto: Engine.autoIn, control: prefs.control };
   }
 

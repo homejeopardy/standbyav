@@ -221,6 +221,10 @@ const Engine = (() => {
   const emit = () => listeners.forEach(f => f());
   let prepared = new Map();     // cue id -> prepared sound handle
   let loadAt = 0;               // "load to time": GO starts the standby cue this many seconds in
+  // Whether GO stands by the next cue (this computer). Off: it stays on the cue it fired.
+  let goAdvances = false; try { goAdvances = localStorage.getItem('sav-go-next') === '1'; } catch (e) { }
+  let goneCue = null;           // the cue GO fired last, until something is stood by
+  const standbyGone = () => !!goneCue && goneCue === standby;
   const played = new Map();     // random groups: group id -> child ids already played this round
 
   /** The cue after this one in its own cue list (lists other than the one on screen too). */
@@ -234,7 +238,7 @@ const Engine = (() => {
     stopAll(true);
     show = s;
     standbyOf.clear();
-    standby = show.cues[0]?.id || null;
+    standby = show.cues[0]?.id || null; goneCue = null;
     prepareUpcoming();
     emit();
   }
@@ -245,7 +249,24 @@ const Engine = (() => {
     await Sound.ensure();
     const c = standby && Model.find(show, standby);
     if (!c) return;
-    standby = nextTop(c.id);
+    if (goAdvances) standby = nextTop(c.id);
+    else {
+      // The same cue can get a second GO, so its "If already playing" setting decides
+      const live = runs.filter(x => x.alive && !x.parent && x.cue.id === c.id && !x.stopping);
+      if (live.length) {
+        const sec = c.second || 'nothing';
+        if (sec === 'nothing') { toast(`${c.num ? c.num + ' ' : ''}${Model.title(c, show)} is already playing. Choose the next cue, then press GO.`, 3000); return; }
+        live.forEach(x => stop(x, sec === 'restart' ? 0.05 : undefined));
+        if (sec === 'stop') return;
+      }
+      goneCue = c.id;
+      // This GO replaces any automatic one still on its way to or from this cue
+      follows = follows.filter(f => f.expect !== c.id && f.expect !== nextTop(c.id));
+      for (const r of runs) if (r.followOnDone && (r.followOnDone === c.id || r.cue.id === c.id)) r.followOnDone = null;
+    }
+    launch(c);
+  }
+  function launch(c) {
     const at = loadAt; loadAt = 0;
     fire(c, null, true, at);
     prepareUpcoming();
@@ -371,7 +392,7 @@ const Engine = (() => {
       case 'stop': of.filter(x => !x.stopping).forEach(x => stop(x, c.ctl.fade ?? undefined)); break;
       case 'pause': of.forEach(pauseRun); break;
       case 'devamp': runs.filter(x => x.alive && (x.cue.id === t.id || ancestorIs(x, t.id))).forEach(devamp); break;
-      case 'goto': { const tp = topOf(t.id); if (tp) { const li = Model.listIndexOf(show, tp.id); if (li >= 0 && li !== show._li) setList(li); standby = tp.id; loadAt = 0; prepareUpcoming(); } break; }
+      case 'goto': { const tp = topOf(t.id); if (tp) { const li = Model.listIndexOf(show, tp.id); if (li >= 0 && li !== show._li) setList(li); standby = tp.id; goneCue = null; loadAt = 0; prepareUpcoming(); } break; }
       case 'arm': t.armed = !!c.ctl.arm; if (typeof UI !== 'undefined') UI.changed(false); break;
     }
   }
@@ -385,10 +406,15 @@ const Engine = (() => {
   /** An auto-continue or auto-follow arriving at its next cue. If that cue's list isn't on
       screen, it carries on in that list without disturbing the one being shown. */
   function continueTo(id) {
-    if (standby === id) { go(); return; }
+    if (goAdvances) { if (standby === id) { go(); return; } }
+    else if (standby === id || (standbyGone() && nextTop(standby) === id)) {
+      standby = goneCue = id;   // the standby goes along with the chain, and stays on its last cue
+      launch(Model.find(show, id));
+      return;
+    }
     const li = Model.listIndexOf(show, id), l = show.lists[li];
-    if (l && li !== show._li && standbyOf.get(l.id) === id) {
-      standbyOf.set(l.id, nextTop(id));
+    if (l && li !== show._li && (standbyOf.get(l.id) === id || (!goAdvances && nextTop(standbyOf.get(l.id)) === id))) {
+      standbyOf.set(l.id, goAdvances ? nextTop(id) : id);
       fire(Model.find(show, id), null, true);
     }
   }
@@ -617,7 +643,7 @@ const Engine = (() => {
       stop: live((n, fade) => runsOf(n).forEach(x => stop(x, fade))),
       pause: live(n => runsOf(n).forEach(pauseRun)),
       resume: live(n => runsOf(n).forEach(resumeRun)),
-      standby: live(n => { const c = byNum(n), tp = c && topOf(c.id); if (!tp) return; const li = Model.listIndexOf(show, tp.id); if (li !== show._li) setList(li); standby = tp.id; loadAt = 0; prepareUpcoming(); emit(); }),
+      standby: live(n => { const c = byNum(n), tp = c && topOf(c.id); if (!tp) return; const li = Model.listIndexOf(show, tp.id); if (li !== show._li) setList(li); standby = tp.id; goneCue = null; loadAt = 0; prepareUpcoming(); emit(); }),
       fadeAll: live(() => fadeAll()), panic: live(() => panic(true)),
       midi: live((type, channel, a, b) => Midi.send({ type, channel, a, b })),
       msc: live(o => Midi.sendRaw(Midi.msc(o || {}))),
@@ -871,7 +897,9 @@ const Engine = (() => {
     if (!show || !Sound.ready) return;
     const c = standby && Model.find(show, standby);
     const want = new Set();
-    if (c) for (const [x] of Model.walk([c])) if (x.kind === 'sound' && x.sound.file) want.add(x.id);
+    // When GO doesn't advance, the next cue is still the likeliest to be chosen
+    const nx = c && !goAdvances && Model.find(show, nextTop(c.id));
+    if (c) for (const [x] of Model.walk(nx ? [c, nx] : [c])) if (x.kind === 'sound' && x.sound.file) want.add(x.id);
     for (const [id, h] of prepared) if (!want.has(id)) { Sound.stop(h); prepared.delete(id); }
     for (const id of want) {
       if (prepared.has(id)) continue;
@@ -915,10 +943,18 @@ const Engine = (() => {
     /** Load to time: seconds into the standby cue that the next GO starts from. */
     get loadAt() { return loadAt; }, set loadAt(v) { loadAt = Math.max(0, +v || 0); emit(); },
     /** Seconds until the cue standing by starts by itself (an auto-follow), or null. */
-    get autoIn() { const f = follows.find(x => x.expect === standby); return f ? Math.max(0, (f.at - now()) / 1000) : null; },
+    get autoIn() { const f = follows.find(x => x.expect === standby || (standbyGone() && x.expect === nextTop(standby))); return f ? Math.max(0, (f.at - now()) / 1000) : null; },
     get show() { return show; },
     get standby() { return standby; },
-    set standby(id) { if (id !== standby) loadAt = 0; standby = id; prepareUpcoming(); emit(); },
+    set standby(id) { if (id !== standby) loadAt = 0; standby = id; goneCue = null; prepareUpcoming(); emit(); },
+    /** The cue in the standby place has already gone (only when GO doesn't advance). */
+    get standbyGone() { return standbyGone(); },
+    get goAdvances() { return goAdvances; },
+    set goAdvances(v) {
+      if (v && !goAdvances && standbyGone()) { standby = nextTop(standby); goneCue = null; }
+      goAdvances = !!v; try { localStorage.setItem('sav-go-next', v ? '1' : '0'); } catch (e) { }
+      prepareUpcoming(); emit();
+    },
     get runs() { return runs; },
     get rehearsal() { return rehearsal; },
     set rehearsal(v) { rehearsal = v; if (v) follows = []; emit(); },

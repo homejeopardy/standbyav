@@ -478,6 +478,7 @@ const UI = (() => {
   function renderStandby() {
     const c = Engine.standby && Model.find(show, Engine.standby);
     $('#sbName').innerHTML = c ? `<span class="n">${esc(c.num)}</span>${esc(Model.title(c, show))}` : '<span class="muted">End of the cue list</span>';
+    $('.sblab').textContent = Engine.standbyGone ? 'GONE · CHOOSE THE NEXT CUE' : 'STANDING BY';
     $('#go').disabled = !c;
     const n = [...Model.all(show)].length;
     const nb = brokenCount();
@@ -814,6 +815,7 @@ const UI = (() => {
       <div class="h">THIS COMPUTER</div>
       <div class="f"><span>Sound</span><div class="in"><button id="setSound">Sound output…</button></div></div>
       <div class="f"><span>Screen</span><div class="in"><label><input type="checkbox" id="setAwake" ${Extras.awake ? 'checked' : ''}> Keep this computer awake while a show is open</label><span class="muted">${!Extras.awake ? '' : !navigator.wakeLock ? 'this browser can’t' : Extras.awakeHeld ? 'awake now' : Extras.awakeRefused ? 'the browser refused: set screen sleep to Never' : 'starting…'}</span></div></div>
+      <div class="f"><span>GO</span><div class="in"><label><input type="checkbox" id="setGoNext" ${Engine.goAdvances ? 'checked' : ''}> After GO, stand by the next cue</label><span class="muted">off: GO stays on its cue and you choose the next one</span></div></div>
       <div class="h">CUE LIST COLUMNS <span class="muted" style="font-weight:400;letter-spacing:0">(this computer; or right-click the column titles)</span></div>
       <div class="f"><span></span><div class="in">${COLS.map(([k, l]) => `<label><input type="checkbox" data-colset="${k}" ${hiddenCols.has(k) ? '' : 'checked'}> ${l}</label>`).join(' ')}</div></div>
       <div class="h">SHOW</div>
@@ -859,6 +861,7 @@ const UI = (() => {
     const mscSet = () => { snapshot(); st.mscIn = { on: $('#mscOn').checked, dev: clamp(parseInt($('#mscDev').value, 10) || 0, 0, 127) }; changed(false); if (st.mscIn.on) Midi.enable({ sysex: true }); };
     $('#mscOn').onchange = mscSet; $('#mscDev').onchange = mscSet;
     $('#scriptsOn').onchange = e => { Engine.allowScripts(e.target.checked); render(); };
+    $('#setGoNext').onchange = e => { Engine.goAdvances = e.target.checked; render(); };
     $('#setAwake').onchange = e => { Extras.setAwake(e.target.checked); setTimeout(openSettings, 300); };
     if (!$('#setDlg').open) $('#setDlg').showModal();
   }

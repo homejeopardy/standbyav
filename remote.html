@@ -129,7 +129,7 @@ button:disabled{opacity:.35}
 <div id="app">
   <div class="top"><span style="display:flex;align-items:center;min-width:0"><span class="dot" id="dot"></span><span id="status">Connecting…</span></span><button id="leave" style="padding:4px 10px;font-size:13px;min-height:32px">Leave</button></div>
   <button id="go">GO</button>
-  <div class="sb"><div class="lab"><small>STANDING BY</small><small id="listName"></small></div><div class="n" id="sbName">—</div><div class="notes" id="sbNotes"></div><div class="nx"><span id="next"></span><span id="auto"></span></div></div>
+  <div class="sb"><div class="lab"><small id="sbLab">STANDING BY</small><small id="listName"></small></div><div class="n" id="sbName">—</div><div class="notes" id="sbNotes"></div><div class="nx"><span id="next"></span><span id="auto"></span></div></div>
   <div class="view" id="viewOnly" hidden>This computer allows watching only: the buttons are off.</div>
   <div class="tabs"><button id="tabScript" hidden>Script</button><button id="tabCues" class="on">Cue list</button><button id="tabPlay">Playing<span class="badge" id="nPlay"></span></button></div>
   <div class="panel" id="script" hidden></div>
@@ -223,6 +223,7 @@ function draw() {
   if (!s.open) { $('#sbName').textContent = 'No show open'; $('#sbNotes').textContent = ''; $('#next').textContent = ''; }
   else {
     $('#sbName').innerHTML = s.standby ? `<b>${esc(s.standby.num)}</b>${esc(s.standby.title)}` : 'End of the cue list';
+    $('#sbLab').textContent = s.standby?.gone ? 'GONE · CHOOSE THE NEXT CUE' : 'STANDING BY';
     $('#sbNotes').textContent = s.standby?.notes || '';
     $('#next').textContent = s.next ? 'Next: ' + (s.next.num ? s.next.num + ' ' : '') + s.next.title : '';
   }

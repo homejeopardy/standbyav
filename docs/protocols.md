@@ -105,7 +105,7 @@ while something plays or an auto-follow counts down, otherwise every 3 s:
   "list": "Act 2",          // the cue list on screen, "" if the show has one list
   "li": 1,                  // its index
   "sig": "1x7f0k2",         // signature of the current cue list (see "cues")
-  "standby": { "id": "…", "num": "12", "title": "Storm", "notes": "Wait for the bow" },   // or null at the end
+  "standby": { "id": "…", "num": "12", "title": "Storm", "notes": "Wait for the bow" },   // or null at the end. "gone": true = GO has fired it and it stays here until a cue is chosen
   "next": { "id": "…", "num": "13", "title": "Rain" },                                  // or null
   "playing": [
     { "iid": "…", "id": "…", "num": "11", "title": "Overture", "k": "sound", "c": "#C04040",
