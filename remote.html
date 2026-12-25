@@ -83,6 +83,12 @@ button:disabled{opacity:.35}
 .pl .prog i{display:block;height:100%;background:var(--go)}
 .pl.paused .prog i{background:var(--standby)}
 .pl.stopping .prog i{background:var(--red)}
+.pl .sub{color:var(--dim);font-size:13px;margin-top:3px}
+.pl.music{background:#1C1F33}
+.pl.music .t span{color:var(--ink)!important}
+.pl.music .bar{background:#6366F1}
+.pl.music button{font-size:16px;font-weight:700;min-width:84px}
+.pl.music #musicStart{background:var(--go);color:#0B2914;border:0}
 .pl button{min-width:56px;min-height:52px;font-size:20px;padding:6px}
 .empty{color:var(--dim);font-size:15px;text-align:center;padding:24px 12px}
 .view{color:var(--dim);font-size:13px;text-align:center}
@@ -240,7 +246,7 @@ function draw() {
   if (s.script && !tabChosen) { tabChosen = true; setTab('script'); }
   if (!s.edit) closeAdd();
   drawMarks();
-  $('#nPlay').textContent = s.playing?.length || '';
+  $('#nPlay').textContent = (s.music?.on ? '♫ ' : '') + (s.playing?.length || '');
   drawPanel(false);
   firstLook();
 }
@@ -269,7 +275,7 @@ let panelSig = '';
 /** Redraws the list or the playing cues only when something on them changed, so a tap is never lost to a redraw. */
 function drawPanel(force = true) {
   const s0 = last || {};
-  const sig = JSON.stringify([tab, cueSig, viewLi, picked, [...openGroups], s0.li, s0.control, s0.standby?.id, (s0.playing || []).map(p => [p.iid, p.id, p.paused, p.stopping, p.delay, !!p.tot])]);
+  const sig = JSON.stringify([tab, cueSig, viewLi, picked, [...openGroups], s0.li, s0.control, s0.standby?.id, (s0.playing || []).map(p => [p.iid, p.id, p.paused, p.stopping, p.delay, !!p.tot]), s0.music]);
   if (!force && sig === panelSig) return;
   panelSig = sig;
   const P = $('#panel'), keep = P.scrollTop;
@@ -299,10 +305,12 @@ function drawPanel(force = true) {
 }
 
 function playingHtml() {
-  const pl = last?.playing || [];
-  if (!pl.length) return '<div class="empty">Nothing playing</div>';
-  const off = last.control === false ? 'disabled' : '';
-  return pl.map(p => `<div class="pl ${p.paused ? 'paused' : ''} ${p.stopping ? 'stopping' : ''}" data-iid="${esc(p.iid)}"><span class="bar" style="background:${esc(colourOf({ c: p.c, k: p.k }))}"></span>
+  const pl = last?.playing || [], m = last?.open && last.music;
+  const off = last?.control === false ? 'disabled' : '';
+  const music = !m ? '' : `<div class="pl music"><span class="bar"></span><div class="mid"><div class="t"><span>♫ <b>${m.interval ? 'Interval' : 'Pre-show music'}</b></span></div><div class="sub">${m.on ? (m.name ? esc(m.name) + '<br>' : '') + `The next GO ${m.interval ? 'ends it' : 'fades it out'}` : 'Off'}</div></div>
+    ${m.on ? `<button id="musicStop" ${off}>■ ${m.interval ? 'End' : 'Stop'}</button>` : `<button id="musicStart" ${off}>▶ Start</button>`}</div>`;
+  if (!pl.length) return music + (m?.on ? '' : `<div class="empty">${m ? 'No cues playing' : 'Nothing playing'}</div>`);
+  return music + pl.map(p => `<div class="pl ${p.paused ? 'paused' : ''} ${p.stopping ? 'stopping' : ''}" data-iid="${esc(p.iid)}"><span class="bar" style="background:${esc(colourOf({ c: p.c, k: p.k }))}"></span>
     <div class="mid"><div class="t"><span><b>${esc(p.num)}</b> ${esc(p.title)}</span><span data-time></span></div>${p.tot ? '<div class="prog"><i></i></div>' : ''}</div>
     <button data-pp="${esc(p.iid)}" ${off} aria-label="${p.paused ? 'Carry on' : 'Pause'}">${p.paused ? '▶' : '❙❙'}</button><button data-stop="${esc(p.iid)}" ${off} aria-label="Stop">■</button></div>`).join('');
 }
@@ -460,6 +468,8 @@ $('#panel').onclick = e => {
   const tg = e.target.closest('[data-tg]'); if (tg) { const id = tg.dataset.tg; openGroups.has(id) ? openGroups.delete(id) : openGroups.add(id); drawPanel(); return; }
   if (e.target.closest('#pickGo')) { cmd('standby', { id: picked }); picked = null; viewLi = null; drawPanel(); return; }
   if (e.target.closest('#pickX')) { picked = null; drawPanel(); return; }
+  if (e.target.closest('#musicStart')) { cmd('startMusic'); return; }
+  if (e.target.closest('#musicStop')) { cmd('stopMusic'); return; }
   const pp = e.target.closest('[data-pp]'); if (pp) { const p = last?.playing.find(x => x.iid === pp.dataset.pp); cmd(p?.paused ? 'resumeCue' : 'pauseCue', { iid: pp.dataset.pp }); return; }
   const st = e.target.closest('[data-stop]'); if (st) { cmd('stopCue', { iid: st.dataset.stop }); return; }
   const row = e.target.closest('.cue'); if (row && last?.control !== false) { picked = picked === row.dataset.id ? null : row.dataset.id; drawPanel(); }

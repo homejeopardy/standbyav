@@ -80,6 +80,7 @@ A phone not heard from for 15 s no longer counts as joined.
 | `standby` | `id` | stand by that cue. A cue inside a group stands by its top-level group; a cue in another cue list switches the computer to that list |
 | `list` | `li` | switch the computer's cue list on screen to list number `li` (0-based) |
 | `pauseCue` / `resumeCue` / `stopCue` | `iid` | pause / carry on / stop (with its own fade-out) one playing cue; `iid` comes from `state.playing` |
+| `startMusic` / `stopMusic` | | Mac app only: start the pre-show music / fade out the pre-show or interval music. Starting does nothing if some is on |
 | `cues` | | send the cue list again (allowed in watch-only mode) |
 | `script` | | send the script again (allowed in watch-only mode) |
 | `addCue` | `id` (a UUID the phone picks), `line`, `kind` (`memo`, `sound`, `video`), `name`, `notes`, `script` | add a cue on that script line. Sent again until the cue shows up in the list; the same `id` is only added once |
@@ -115,6 +116,7 @@ while something plays or an auto-follow counts down, otherwise every 3 s:
   "auto": 2.4,              // seconds until the standby cue starts by itself, or null
   "control": true,          // false = watch only
   "script": "9k2l1a",       // Mac app only: signature of the script, "" if the show has none
+  "music": { "on": true, "interval": false, "name": "Jazzy Christmas" },   // Mac app only, and only if the show has pre-show music or some is on
   "edit": true              // Mac app only: cues can be added (not locked, not watch only)
 }
 ```
